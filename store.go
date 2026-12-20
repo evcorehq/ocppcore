@@ -1,0 +1,60 @@
+package ocppcore
+
+import "context"
+
+// SessionStore keeps the [Session] of each connected station outside the
+// process, so that the core holds no state in memory. It also remembers the
+// message IDs of the CALLs taken on each connection, so that a CALL
+// delivered twice is applied once: the link between gateway and core
+// delivers each message at least once. The engine's PostgreSQL adapter
+// implements it; [MemoryStore] is the in-memory one.
+//
+// Save stores a Session and records the message ID of the CALL that
+// changed it in one atomic step. A process that stops before Save has
+// recorded nothing, so the next delivery of the CALL applies it. A process
+// that stops after Save has applied it, so the next delivery is a repeat.
+//
+// The caller handles one message in this order: [SessionStore.Seen], to
+// drop a repeat early; Load; [Session.Expire]; [Session.Begin] or
+// [Session.Resolve]; Save with the message's key.
+//
+// Each method returns [ErrNoSession] or [ErrDuplicateMessageId] where it
+// says so, and any other error from the backend as it is.
+type SessionStore interface {
+	// Load returns the session of the station with the given identity, or
+	// ErrNoSession.
+	Load(ctx context.Context, identity string) (Session, error)
+	// Seen reports whether key was recorded by an earlier Save. It changes
+	// nothing.
+	Seen(ctx context.Context, key MessageKey) (bool, error)
+	// Save stores s and records every key in taken, in one atomic step. It
+	// replaces the session that has the same Identity, whatever its
+	// ConnectionId, so a newer connection replaces an older one. When a key
+	// in taken was recorded before, Save stores nothing and returns
+	// ErrDuplicateMessageId.
+	Save(ctx context.Context, s Session, taken ...MessageKey) error
+	// Delete forgets the message IDs recorded for the connection
+	// connectionId of the station, so the store does not grow with closed
+	// connections. It removes the session of the station only when its
+	// ConnectionId equals connectionId, so that closing an older connection
+	// never removes the session of a newer one, and returns ErrNoSession
+	// when no session matches.
+	Delete(ctx context.Context, identity, connectionId string) error
+}
+
+// MessageKey names one message ID used by one sender on one connection.
+// The message ID rule holds per sender and per WebSocket connection: "A
+// message ID for a CALL message MUST be different from all message IDs
+// previously used by the same sender for CALL messages on the same
+// WebSocket connection" (OCPP-J 1.6 section 4.1.4).
+type MessageKey struct {
+	// Identity is the station identity.
+	Identity string
+	// ConnectionId is the connection, as in [Session].
+	ConnectionId string
+	// Sender is the direction of the message: StationToCSMS for a CALL the
+	// station sent.
+	Sender Direction
+	// MessageId is the message ID.
+	MessageId string
+}

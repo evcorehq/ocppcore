@@ -49,8 +49,43 @@ go get github.com/evcorehq/ocppcore
 
 ## Usage
 
-The package API comes in the next change. This section then shows its
-shortest complete example.
+A `Session` is a value. Load it from a `SessionStore`, apply one message
+and save the result. `Begin` records a CALL, and refuses a second one in
+the same direction while the first is pending. `Resolve` ends the CALL that
+a CALLRESULT or CALLERROR answers. `Expire` drops the CALLs that timed out;
+call it before `Resolve`.
+
+```go
+now := time.Now()
+session := ocppcore.Session{
+    Identity:     "CS001",
+    ConnectionId: "conn-1",
+    Subprotocol:  "ocpp1.6",
+    ConnectedAt:  now,
+    Timeout:      ocppcore.ResponseTimeout,
+}
+
+session, err := session.Begin(
+    ocppcore.CSMSToStation, "19223201", "Reset", now,
+)
+// err == nil: the CALL is pending.
+
+_, err = session.Begin(ocppcore.CSMSToStation, "19223202", "Reset", now)
+// errors.Is(err, ocppcore.ErrCallInFlight)
+
+// The CALLRESULT carries the same message ID and no Action.
+session, call, err := session.Resolve(ocppcore.CSMSToStation, "19223201")
+// call.Action == "Reset", err == nil
+```
+
+| Name | What it is |
+| --- | --- |
+| `Session` | The state of one station connection: identity, connection, subprotocol and the pending CALL of each direction |
+| `PendingCall` | A CALL that has not been answered and has not timed out |
+| `Direction` | `CSMSToStation` or `StationToCSMS` |
+| `ResponseTimeout` | The default timeout, 30 s, with its spec source in the godoc. `Session.Timeout` sets the timeout the station is configured with |
+| `SessionStore` | Port: load, save and delete the session of a station. `Save` also records the message ID of the CALL in the same atomic step, so a CALL delivered twice is applied once |
+| `MemoryStore` | The store in memory, for tests and one-process programs |
 
 ## Dependencies
 
