@@ -8,6 +8,15 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### Features
+
+- Add `Session`, `PendingCall` and `Direction`: one pending CALL per
+  direction (OCPP-J section 4.1.1), with `Begin`, `Resolve` and `Expire`.
+- Add `ResponseTimeout` (30 s), with its spec source.
+- Add the `SessionStore` and `MessageIdStore` ports and `MemoryStore`, so
+  the session state lives outside the process and a message delivered
+  twice is applied once (section 4.1.4).
+
 ### Build System
 
 - Add the shared tooling of the evcore Go repositories: CI (lint, tests with

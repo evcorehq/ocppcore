@@ -34,8 +34,10 @@ linters:
     - gomodguard_v2
   settings:
     exhaustruct_v5:
-      # ocppcore has no type whose zero value is a test input.
-      allow-empty-patterns: []
+      # The zero PendingCall means that no CALL is pending, and the zero
+      # Session is where every session starts, so both may be written empty.
+      allow-empty-patterns:
+        - '^github\.com/evcorehq/ocppcore\.(PendingCall|Session)$'
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false

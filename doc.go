@@ -1,13 +1,47 @@
-// Package ocppcore holds the OCPP-J session mechanics that every OCPP
-// version shares: pending CALLs, timeouts and message IDs.
+// Package ocppcore holds the session mechanics of OCPP-J that every OCPP
+// version shares: the pending CALL of each direction, its timeout, and the
+// message IDs already taken on a connection.
 //
-// OCPP-J allows one CALL in flight per direction on each connection, and a
-// CALL that gets no answer times out (OCPP-J 1.6 section 4.1.1; OCPP 2.0.1
-// and 2.1 Part 4 section 4.1.1). A sender never uses a message ID twice on
-// one connection (section 4.1.4). This package keeps those rules for every
-// version.
+// The package knows no OCPP message name and parses no JSON. The caller
+// parses each message with the OCPP-J library of its version (such as
+// github.com/evcorehq/ocpp16j or github.com/evcorehq/ocpp21j) and tells
+// the package what it saw: a CALL with its message ID and Action, or the
+// message ID of a CALLRESULT or CALLERROR. It imports only the standard
+// library.
 //
-// The package knows no OCPP message name and parses no JSON: the caller
-// parses each message with the OCPP-J library of its version. It keeps no
-// state in memory, and imports only the standard library.
+// # One CALL in flight per direction
+//
+// "A Charging Station or CSMS SHALL NOT send a CALL message to the other
+// party unless the CALL message it sent before has been responded to or has
+// timed out" (OCPP 2.0.1 and 2.1 Part 4 section 4.1.1; OCPP-J 1.6 section
+// 4.1.1 says SHOULD NOT). The rule holds per connection, and CALLs from the
+// two parties may cross. A [Session] therefore keeps one [PendingCall] for
+// each [Direction]:
+//
+//   - [Session.Begin] records a CALL, or returns [ErrCallInFlight] while the
+//     CALL before it is still pending.
+//   - [Session.Resolve] ends the CALL that a CALLRESULT or CALLERROR answers.
+//   - [Session.Expire] drops the CALLs that have timed out after
+//     [ResponseTimeout].
+//
+// The package returns errors and leaves the decision to the caller. It
+// never panics, logs or exits.
+//
+// # SEND and CALLRESULTERROR
+//
+// OCPP 2.1 adds two message types. A SEND "does not expect a response" and
+// may be sent "at any time, i.e. there is no need to wait for the
+// CALLRESULT of the previous CALL message" (OCPP 2.1 Part 4 section 4.2.4).
+// A CALLRESULTERROR answers a CALLRESULT that "could not be processed"
+// (section 4.2.3). Neither opens or ends a pending CALL, so the caller does
+// not pass them to a Session.
+//
+// # No state in memory
+//
+// A Session is a value, and its methods return a new one. The caller loads
+// it from a [SessionStore], applies one message and saves it, so any
+// process can serve any station and none keeps a session in memory. A
+// [MessageIdStore] remembers the message IDs taken, because the link that
+// brings the messages may deliver one twice. [MemoryStore] implements both
+// stores in memory; the engine keeps them in PostgreSQL.
 package ocppcore
