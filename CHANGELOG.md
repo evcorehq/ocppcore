@@ -29,6 +29,7 @@ with the section names of Conventional Changelog. The project follows
   `make test-postgres`, the `postgres` CI job and the `race`, `fuzz`,
   `bench` and `postgres` build tags are gone. Add a race test of one message
   key saved by many goroutines at once.
+  ([#6](https://github.com/evcorehq/ocppcore/pull/6))
 - Add the shared tooling of the evcore Go repositories: CI (lint, tests with
   the race detector, API diff), Makefile, release script, docs layout,
   AGENTS.md and the license files.
