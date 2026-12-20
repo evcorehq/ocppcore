@@ -24,6 +24,13 @@ type Session struct {
 	Subprotocol string
 	// ConnectedAt is when the connection was accepted.
 	ConnectedAt time.Time
+	// Timeout is how long a CALL in either direction waits for its answer
+	// on this connection. Zero means [ResponseTimeout]. The spec leaves the
+	// value to the implementation and lets it depend on the network: OCPP
+	// 1.6 errata v4.0 item 3.82 adds the MessageTimeout configuration key,
+	// and OCPP 2.0.1 sets messageTimeout in each NetworkConnectionProfile.
+	// The caller sets the value the station is configured with.
+	Timeout time.Duration
 	// ToStation is the pending CALL that the CSMS sent to the station.
 	ToStation PendingCall
 	// FromStation is the pending CALL that the station sent to the CSMS.
@@ -31,7 +38,8 @@ type Session struct {
 }
 
 // Pending returns the pending CALL of the direction, and false when no CALL
-// is pending in that direction or d is not one of the constants.
+// is pending in that direction or the direction is not one of the
+// constants.
 func (s Session) Pending(direction Direction) (PendingCall, bool) {
 	call := s.callOf(direction)
 
@@ -68,7 +76,7 @@ func (s Session) Begin(
 		MessageId: messageId,
 		Action:    action,
 		SentAt:    now,
-		Deadline:  now.Add(ResponseTimeout),
+		Deadline:  now.Add(s.timeout()),
 	}), nil
 }
 
@@ -112,6 +120,17 @@ func (s Session) Expire(now time.Time) (Session, []PendingCall) {
 	}
 
 	return s, expired
+}
+
+// timeout returns Timeout, or ResponseTimeout when Timeout is zero or
+// negative.
+func (s Session) timeout() time.Duration {
+	var unset time.Duration
+	if s.Timeout <= unset {
+		return ResponseTimeout
+	}
+
+	return s.Timeout
 }
 
 func (s Session) callOf(direction Direction) PendingCall {

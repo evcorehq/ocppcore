@@ -21,8 +21,12 @@
 //   - [Session.Begin] records a CALL, or returns [ErrCallInFlight] while the
 //     CALL before it is still pending.
 //   - [Session.Resolve] ends the CALL that a CALLRESULT or CALLERROR answers.
-//   - [Session.Expire] drops the CALLs that have timed out after
-//     [ResponseTimeout].
+//   - [Session.Expire] drops the CALLs that have timed out. The timeout is
+//     [Session.Timeout], or [ResponseTimeout] when that is zero.
+//
+// Resolve ignores the deadline, so a late answer still ends its CALL. Every
+// caller calls Expire first, then Resolve, so that a CALL that timed out is
+// dropped the same way in every version engine.
 //
 // The package returns errors and leaves the decision to the caller. It
 // never panics, logs or exits.
@@ -40,8 +44,10 @@
 //
 // A Session is a value, and its methods return a new one. The caller loads
 // it from a [SessionStore], applies one message and saves it, so any
-// process can serve any station and none keeps a session in memory. A
-// [MessageIdStore] remembers the message IDs taken, because the link that
-// brings the messages may deliver one twice. [MemoryStore] implements both
-// stores in memory; the engine keeps them in PostgreSQL.
+// process can serve any station and none keeps a session in memory. The
+// store also remembers the message IDs taken, because the link that brings
+// the messages may deliver one twice. [SessionStore.Save] stores the Session
+// and records the message ID in one atomic step, so a process that stops
+// half way never loses a CALL nor applies it twice. [MemoryStore] is the
+// store in memory; the engine keeps it in PostgreSQL.
 package ocppcore

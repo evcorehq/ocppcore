@@ -14,7 +14,8 @@ type PendingCall struct {
 	Action string
 	// SentAt is when the CALL was sent.
 	SentAt time.Time
-	// Deadline is when the CALL times out: SentAt plus [ResponseTimeout].
+	// Deadline is when the CALL times out: SentAt plus the timeout of the
+	// [Session].
 	Deadline time.Time
 }
 

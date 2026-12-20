@@ -289,3 +289,37 @@ func TestPendingCallTimedOut(t *testing.T) {
 		t.Error("TimedOut at the deadline = false, want true")
 	}
 }
+
+// The station's configured timeout replaces ResponseTimeout (OCPP 1.6
+// errata v4.0 item 3.82; OCPP 2.0.1 NetworkConnectionProfileType).
+func TestBeginUsesSessionTimeout(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 2 * time.Minute
+
+	session := newSession()
+	session.Timeout = timeout
+	session = begin(t, session, toStation, messageIdA, start())
+
+	if want := start().Add(timeout); session.ToStation.Deadline != want {
+		t.Errorf("Deadline = %v, want %v", session.ToStation.Deadline, want)
+	}
+
+	_, expired := session.Expire(start().Add(ocppcore.ResponseTimeout))
+	if expired != nil {
+		t.Errorf("expired at ResponseTimeout = %+v, want nil", expired)
+	}
+}
+
+func TestBeginNegativeTimeout(t *testing.T) {
+	t.Parallel()
+
+	session := newSession()
+	session.Timeout = -time.Second
+	session = begin(t, session, toStation, messageIdA, start())
+
+	want := start().Add(ocppcore.ResponseTimeout)
+	if session.ToStation.Deadline != want {
+		t.Errorf("Deadline = %v, want %v", session.ToStation.Deadline, want)
+	}
+}

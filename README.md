@@ -52,7 +52,8 @@ go get github.com/evcorehq/ocppcore
 A `Session` is a value. Load it from a `SessionStore`, apply one message
 and save the result. `Begin` records a CALL, and refuses a second one in
 the same direction while the first is pending. `Resolve` ends the CALL that
-a CALLRESULT or CALLERROR answers. `Expire` drops the CALLs that timed out.
+a CALLRESULT or CALLERROR answers. `Expire` drops the CALLs that timed out;
+call it before `Resolve`.
 
 ```go
 now := time.Now()
@@ -61,6 +62,7 @@ session := ocppcore.Session{
     ConnectionId: "conn-1",
     Subprotocol:  "ocpp1.6",
     ConnectedAt:  now,
+    Timeout:      ocppcore.ResponseTimeout,
 }
 
 session, err := session.Begin(
@@ -81,10 +83,9 @@ session, call, err := session.Resolve(ocppcore.CSMSToStation, "19223201")
 | `Session` | The state of one station connection: identity, connection, subprotocol and the pending CALL of each direction |
 | `PendingCall` | A CALL that has not been answered and has not timed out |
 | `Direction` | `CSMSToStation` or `StationToCSMS` |
-| `ResponseTimeout` | 30 s, with its spec source in the godoc |
-| `SessionStore` | Port: load, save and delete the session of a station |
-| `MessageIdStore` | Port: remember the message IDs taken, to spot a repeat |
-| `MemoryStore` | Both ports in memory, for tests and one-process programs |
+| `ResponseTimeout` | The default timeout, 30 s, with its spec source in the godoc. `Session.Timeout` sets the timeout the station is configured with |
+| `SessionStore` | Port: load, save and delete the session of a station. `Save` also records the message ID of the CALL in the same atomic step, so a CALL delivered twice is applied once |
+| `MemoryStore` | The store in memory, for tests and one-process programs |
 
 ## Dependencies
 

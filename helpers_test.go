@@ -42,6 +42,7 @@ func newSession() ocppcore.Session {
 		ConnectionId: connectionOne,
 		Subprotocol:  subprotocol,
 		ConnectedAt:  start(),
+		Timeout:      ocppcore.ResponseTimeout,
 		ToStation:    ocppcore.PendingCall{},
 		FromStation:  ocppcore.PendingCall{},
 	}

@@ -23,6 +23,7 @@ func ExampleSession_Begin() {
 		ConnectionId: "conn-1",
 		Subprotocol:  "ocpp1.6",
 		ConnectedAt:  now,
+		Timeout:      ocppcore.ResponseTimeout,
 		ToStation:    ocppcore.PendingCall{},
 		FromStation:  ocppcore.PendingCall{},
 	}

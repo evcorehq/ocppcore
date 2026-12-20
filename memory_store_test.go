@@ -8,7 +8,10 @@ import (
 	"github.com/evcorehq/ocppcore"
 )
 
-const workers = 8
+const (
+	workers      = 8
+	loadMismatch = "Load = %+v, want %+v"
+)
 
 func TestMemoryStoreLoadEmpty(t *testing.T) {
 	t.Parallel()
@@ -31,7 +34,7 @@ func TestMemoryStoreSaveLoad(t *testing.T) {
 	wantNoError(t, err)
 
 	if got != session {
-		t.Errorf("Load = %+v, want %+v", got, session)
+		t.Errorf(loadMismatch, got, session)
 	}
 }
 
@@ -56,7 +59,7 @@ func TestMemoryStoreNewestConnectionWins(t *testing.T) {
 	wantNoError(t, err)
 
 	if got != newer {
-		t.Errorf("Load = %+v, want %+v", got, newer)
+		t.Errorf(loadMismatch, got, newer)
 	}
 }
 
@@ -75,21 +78,45 @@ func TestMemoryStoreDelete(t *testing.T) {
 	wantError(t, err, ocppcore.ErrNoSession)
 }
 
-func TestMemoryStoreRemember(t *testing.T) {
+func TestMemoryStoreSaveRecordsKey(t *testing.T) {
 	t.Parallel()
 
 	var store ocppcore.MemoryStore
 
 	key := messageKey()
-	wantNoError(t, store.Remember(t.Context(), key))
+	wantNotSeen(t, &store, key)
+	wantNoError(t, store.Save(t.Context(), newSession(), key))
+	wantSeen(t, &store, key)
+}
 
-	err := store.Remember(t.Context(), key)
+// A repeated CALL stores nothing: the session stays as the first delivery
+// left it.
+func TestMemoryStoreSaveDuplicate(t *testing.T) {
+	t.Parallel()
+
+	var store ocppcore.MemoryStore
+
+	first := newSession()
+	key := messageKey()
+	wantNoError(t, store.Save(t.Context(), first, key))
+
+	second := first
+	second.Subprotocol = "ocpp2.0.1"
+
+	err := store.Save(t.Context(), second, key)
 	wantError(t, err, ocppcore.ErrDuplicateMessageId)
+
+	got, err := store.Load(t.Context(), identity)
+	wantNoError(t, err)
+
+	if got != first {
+		t.Errorf(loadMismatch, got, first)
+	}
 }
 
 // The message ID rule holds per sender and per connection (OCPP-J 1.6
 // section 4.1.4).
-func TestMemoryStoreRememberScope(t *testing.T) {
+func TestMemoryStoreKeyScope(t *testing.T) {
 	t.Parallel()
 
 	var store ocppcore.MemoryStore
@@ -100,8 +127,10 @@ func TestMemoryStoreRememberScope(t *testing.T) {
 	otherConnection := key
 	otherConnection.ConnectionId = connectionTwo
 
-	for _, k := range []ocppcore.MessageKey{key, otherSender, otherConnection} {
-		wantNoError(t, store.Remember(t.Context(), k))
+	for _, taken := range []ocppcore.MessageKey{
+		key, otherSender, otherConnection,
+	} {
+		wantNoError(t, store.Save(t.Context(), newSession(), taken))
 	}
 }
 
@@ -112,12 +141,17 @@ func TestMemoryStoreDeleteForgetsMessageIds(t *testing.T) {
 
 	var store ocppcore.MemoryStore
 
+	older := newSession()
+	newer := older
+	newer.ConnectionId = connectionTwo
 	key := messageKey()
-	wantNoError(t, store.Remember(t.Context(), key))
+
+	wantNoError(t, store.Save(t.Context(), older, key))
+	wantNoError(t, store.Save(t.Context(), newer))
 
 	err := store.Delete(t.Context(), identity, connectionOne)
 	wantError(t, err, ocppcore.ErrNoSession)
-	wantNoError(t, store.Remember(t.Context(), key))
+	wantNotSeen(t, &store, key)
 }
 
 func TestMemoryStoreConcurrent(t *testing.T) {
@@ -146,15 +180,53 @@ func useStore(t *testing.T, store *ocppcore.MemoryStore, station string) {
 	key := messageKey()
 	key.Identity = station
 
-	for _, err := range []error{
-		store.Save(t.Context(), session),
-		store.Remember(t.Context(), key),
-		store.Delete(t.Context(), station, connectionOne),
-	} {
+	saveErr := store.Save(t.Context(), session, key)
+	_, seenErr := store.Seen(t.Context(), key)
+	_, loadErr := store.Load(t.Context(), station)
+	deleteErr := store.Delete(t.Context(), station, connectionOne)
+
+	for _, err := range []error{saveErr, seenErr, loadErr, deleteErr} {
 		if err != nil {
 			t.Error(err)
 		}
 	}
+}
+
+func wantSeen(
+	t *testing.T,
+	store *ocppcore.MemoryStore,
+	key ocppcore.MessageKey,
+) {
+	t.Helper()
+
+	if !seen(t, store, key) {
+		t.Error("Seen = false, want true")
+	}
+}
+
+func wantNotSeen(
+	t *testing.T,
+	store *ocppcore.MemoryStore,
+	key ocppcore.MessageKey,
+) {
+	t.Helper()
+
+	if seen(t, store, key) {
+		t.Error("Seen = true, want false")
+	}
+}
+
+func seen(
+	t *testing.T,
+	store *ocppcore.MemoryStore,
+	key ocppcore.MessageKey,
+) bool {
+	t.Helper()
+
+	got, err := store.Seen(t.Context(), key)
+	wantNoError(t, err)
+
+	return got
 }
 
 func messageKey() ocppcore.MessageKey {
