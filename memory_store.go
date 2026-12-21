@@ -30,7 +30,7 @@ func (m *MemoryStore) Load(
 		return Session{}, ErrNoSession
 	}
 
-	return session, nil
+	return session.clone(), nil
 }
 
 // Seen implements [SessionStore].
@@ -67,7 +67,7 @@ func (m *MemoryStore) Save(
 		m.seen[key] = struct{}{}
 	}
 
-	m.sessions[session.Identity] = session
+	m.sessions[session.Identity] = session.clone()
 
 	return nil
 }

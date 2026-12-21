@@ -6,7 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 `ocppcore` holds the OCPP-J session mechanics that every OCPP version
-shares: pending CALLs, timeouts and message IDs.
+shares: pending CALLs, the order of frames on the wire, timeouts and
+message IDs.
 
 > **Status:** in development, before v1.0.0. The API can change in any
 > commit. Other repositories pin this module by commit until v1.0.0.
@@ -30,7 +31,7 @@ standard library.
 | --- | --- |
 | Track the pending CALL of each direction | Parse or write OCPP-J messages: [ocpp16j](https://github.com/evcorehq/ocpp16j), [ocpp201j](https://github.com/evcorehq/ocpp201j), [ocpp21j](https://github.com/evcorehq/ocpp21j) |
 | Time out a CALL that gets no answer | Hold the WebSocket: [ocppj-ws](https://github.com/evcorehq/ocppj-ws) |
-| Refuse a second CALL while one is pending | Know an OCPP message name or its rules: the version engines [ocpp16](https://github.com/evcorehq/ocpp16), [ocpp201](https://github.com/evcorehq/ocpp201), [ocpp21](https://github.com/evcorehq/ocpp21) |
+| Queue a CALL of the CSMS while one is in flight, and send answers before later CALLs | Know an OCPP message name or its rules: the version engines [ocpp16](https://github.com/evcorehq/ocpp16), [ocpp201](https://github.com/evcorehq/ocpp201), [ocpp21](https://github.com/evcorehq/ocpp21) |
 | Spot a message ID used twice, so a message delivered twice is applied once | Store sessions in a database: the store adapter of the engine |
 | Let the newest connection of a station win | Decide whether a station may connect: the core, [evcorehq/ocpp](https://github.com/evcorehq/ocpp) |
 
@@ -49,11 +50,22 @@ go get github.com/evcorehq/ocppcore
 
 ## Usage
 
-A `Session` is a value. Load it from a `SessionStore`, apply one message
-and save the result. `Begin` records a CALL, and refuses a second one in
-the same direction while the first is pending. `Resolve` ends the CALL that
-a CALLRESULT or CALLERROR answers. `Expire` drops the CALLs that timed out;
-call it before `Resolve`.
+A `Session` is a value. Load it from a `SessionStore`, apply one message,
+flush the outbox and save the result. Then write the frames that `Flush`
+returned to the wire, in order.
+
+- `Enqueue` puts a CALL of the CSMS in the outbox. `Flush` sends it only
+  when no other CALL of the CSMS is in flight, so the CSMS keeps one CALL in
+  flight and queued CALLs go out in order.
+- `Resolve` ends the CALL of the CSMS that the station's CALLRESULT or
+  CALLERROR answers.
+- `Receive` records a CALL of the station, also while another one is
+  pending: the spec binds the sender, not the receiver.
+- `Answer` ends a CALL of the station and puts its CALLRESULT or CALLERROR
+  in the outbox. `Flush` sends an answer at once, before any CALL added
+  after it.
+- `Expire` drops the CALLs that timed out; call it first. `Deadline` says
+  when the next CALL times out. No method reads the clock.
 
 ```go
 now := time.Now()
@@ -65,24 +77,26 @@ session := ocppcore.Session{
     Timeout:      ocppcore.ResponseTimeout,
 }
 
-session, err := session.Begin(
-    ocppcore.CSMSToStation, "19223201", "Reset", now,
-)
-// err == nil: the CALL is pending.
+session, _ = session.Enqueue("19223201", "Reset", soft) // soft, hard: frames
+session, _ = session.Enqueue("19223202", "Reset", hard)
 
-_, err = session.Begin(ocppcore.CSMSToStation, "19223202", "Reset", now)
-// errors.Is(err, ocppcore.ErrCallInFlight)
+session, sent := session.Flush(now)
+// sent holds the first CALL only. The second waits in session.Outbox.
 
 // The CALLRESULT carries the same message ID and no Action.
-session, call, err := session.Resolve(ocppcore.CSMSToStation, "19223201")
+session, call, err := session.Resolve("19223201")
 // call.Action == "Reset", err == nil
+
+session, sent = session.Flush(now)
+// sent holds the second CALL.
 ```
 
 | Name | What it is |
 | --- | --- |
-| `Session` | The state of one station connection: identity, connection, subprotocol and the pending CALL of each direction |
+| `Session` | The state of one station connection: identity, connection, subprotocol, the pending CALLs of each direction and the outbox |
 | `PendingCall` | A CALL that has not been answered and has not timed out |
-| `Direction` | `CSMSToStation` or `StationToCSMS` |
+| `Outgoing` | A frame in the outbox: a CALL of the CSMS, or the answer to a CALL of the station |
+| `Direction` | `CSMSToStation` or `StationToCSMS`, the sender of a message ID |
 | `ResponseTimeout` | The default timeout, 30 s, with its spec source in the godoc. `Session.Timeout` sets the timeout the station is configured with |
 | `SessionStore` | Port: load, save and delete the session of a station. `Save` also records the message ID of the CALL in the same atomic step, so a CALL delivered twice is applied once |
 | `MemoryStore` | The store in memory, for tests and one-process programs |

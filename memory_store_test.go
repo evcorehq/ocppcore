@@ -4,6 +4,7 @@ package ocppcore_test
 
 import (
 	"errors"
+	"reflect"
 	"strconv"
 	"sync"
 	"testing"
@@ -37,7 +38,7 @@ func TestMemoryStoreSaveLoad(t *testing.T) {
 	got, err := store.Load(t.Context(), identity)
 	wantNoError(t, err)
 
-	if got != session {
+	if !reflect.DeepEqual(got, session) {
 		t.Errorf(loadMismatch, got, session)
 	}
 }
@@ -62,7 +63,7 @@ func TestMemoryStoreNewestConnectionWins(t *testing.T) {
 	got, err := store.Load(t.Context(), identity)
 	wantNoError(t, err)
 
-	if got != newer {
+	if !reflect.DeepEqual(got, newer) {
 		t.Errorf(loadMismatch, got, newer)
 	}
 }
@@ -113,7 +114,7 @@ func TestMemoryStoreSaveDuplicate(t *testing.T) {
 	got, err := store.Load(t.Context(), identity)
 	wantNoError(t, err)
 
-	if got != first {
+	if !reflect.DeepEqual(got, first) {
 		t.Errorf(loadMismatch, got, first)
 	}
 }

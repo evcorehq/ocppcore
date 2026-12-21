@@ -1,10 +1,16 @@
 package ocppcore
 
-import "time"
+import (
+	"slices"
+	"time"
+)
+
+// notFound is what slices.IndexFunc returns when nothing matches.
+const notFound = -1
 
 // Session is the OCPP-J state of one station connection: who is connected,
-// over which connection and subprotocol, and the pending CALL of each
-// [Direction].
+// over which connection and subprotocol, the CALLs in flight in each
+// direction and the frames waiting for the wire.
 //
 // A Session is a value. Its methods return a new Session and never change
 // the receiver, so the caller loads it from a [SessionStore], applies one
@@ -31,95 +37,269 @@ type Session struct {
 	// and OCPP 2.0.1 sets messageTimeout in each NetworkConnectionProfile.
 	// The caller sets the value the station is configured with.
 	Timeout time.Duration
-	// ToStation is the pending CALL that the CSMS sent to the station.
+	// ToStation is the CALL that the CSMS sent to the station and that
+	// waits for its answer. The zero value means none. The CSMS has at most
+	// one: the next CALL waits in Outbox (OCPP-J 1.6 section 4.1.1).
 	ToStation PendingCall
-	// FromStation is the pending CALL that the station sent to the CSMS.
-	FromStation PendingCall
+	// FromStation holds the CALLs that the station sent and that the CSMS
+	// has not answered yet, oldest first. A station should send one at a
+	// time, but the spec gives no rule for the party that receives a
+	// second one, so the CSMS takes and answers each (see
+	// [Session.Receive]).
+	FromStation []PendingCall
+	// Outbox holds the frames that the CSMS wants to send and that are not
+	// on the wire yet, in the order they were added. [Session.Flush] takes
+	// them out.
+	Outbox []Outgoing
 }
 
-// Pending returns the pending CALL of the direction, and false when no CALL
-// is pending in that direction or the direction is not one of the
-// constants.
-func (s Session) Pending(direction Direction) (PendingCall, bool) {
-	call := s.callOf(direction)
-
-	return call, !call.IsZero()
+// Outgoing is one frame that the CSMS sends to the station: a CALL, or the
+// CALLRESULT or CALLERROR that answers a CALL of the station. The package
+// keeps the frame as text and never reads it.
+type Outgoing struct {
+	// Call is true for a CALL, and false for a CALLRESULT or CALLERROR.
+	Call bool
+	// MessageId is the message ID of the frame.
+	MessageId string
+	// Action is the Action of a CALL, and empty for an answer.
+	Action string
+	// Frame is the OCPP-J message, as the caller wrote it.
+	Frame string
 }
 
-// Begin records the CALL with the given message ID and Action, sent at now
-// in the direction, and returns the new Session.
+// Receive records the CALL with the given message ID and Action that the
+// station sent, received at now, and returns the new Session. The CSMS
+// answers it with [Session.Answer].
 //
-// It returns [ErrCallInFlight] when a CALL is still pending in the
-// direction and has not timed out at now. A CALL that has timed out is
-// replaced. It returns [ErrEmptyMessageId] for an empty message ID and
-// [ErrInvalidDirection] when the direction is not one of the constants. On
-// an error the returned Session is s.
-func (s Session) Begin(
-	direction Direction,
+// A station "SHOULD NOT send a CALL message to the other party unless all
+// the CALL messages it sent before have been responded to or have timed
+// out" (OCPP-J 1.6 section 4.1.1; OCPP 2.0.1 and 2.1 say SHALL NOT). The
+// rule binds the sender, and the spec gives none for the receiver. So
+// Receive takes a CALL while another CALL of the station is pending, and
+// the CSMS answers both. The station's own timeout may be shorter than
+// that of the Session, so its second CALL can be legal on its side.
+//
+// It returns [ErrEmptyMessageId] for an empty message ID and
+// [ErrDuplicateMessageId] when a pending CALL of the station has the same
+// message ID (OCPP-J 1.6 section 4.1.4). On an error the returned Session
+// is s.
+func (s Session) Receive(
 	messageId, action string,
 	now time.Time,
 ) (Session, error) {
-	if !direction.valid() {
-		return s, ErrInvalidDirection
-	}
-
 	if messageId == "" {
 		return s, ErrEmptyMessageId
 	}
 
-	current := s.callOf(direction)
-	if !current.IsZero() && !current.TimedOut(now) {
-		return s, ErrCallInFlight
+	if slices.ContainsFunc(s.FromStation, hasMessageId(messageId)) {
+		return s, ErrDuplicateMessageId
 	}
 
-	return s.withPending(direction, PendingCall{
-		MessageId: messageId,
-		Action:    action,
-		SentAt:    now,
-		Deadline:  now.Add(s.timeout()),
-	}), nil
+	s.FromStation = append(slices.Clip(s.FromStation), s.pendingCall(
+		messageId, action, now,
+	))
+
+	return s, nil
 }
 
-// Resolve ends the pending CALL of the direction that the CALLRESULT or
-// CALLERROR with the given message ID answers. It returns the new Session
-// and the CALL that was pending, so the caller knows its Action.
+// Answer ends the pending CALL of the station with the given message ID
+// and puts the frame of its CALLRESULT or CALLERROR in the outbox. It
+// returns the new Session and the CALL it answers, so the caller knows its
+// Action.
 //
-// It returns [ErrNoPendingCall] when no CALL is pending in the direction
-// or its message ID differs, and [ErrInvalidDirection] when the direction
-// is not one of the constants. On an error the returned Session is s.
+// It returns [ErrNoPendingCall] when no pending CALL of the station has the
+// message ID: the CALL was answered before, or it timed out and
+// [Session.Expire] dropped it. On an error the returned Session is s.
+func (s Session) Answer(
+	messageId, frame string,
+) (Session, PendingCall, error) {
+	index := slices.IndexFunc(s.FromStation, hasMessageId(messageId))
+	if index == notFound {
+		return s, PendingCall{}, ErrNoPendingCall
+	}
+
+	call := s.FromStation[index]
+	s.FromStation = slices.DeleteFunc(
+		slices.Clone(s.FromStation), hasMessageId(messageId),
+	)
+	s.Outbox = append(slices.Clip(s.Outbox), Outgoing{
+		Call:      false,
+		MessageId: messageId,
+		Action:    "",
+		Frame:     frame,
+	})
+
+	return s, call, nil
+}
+
+// Enqueue puts a CALL of the CSMS in the outbox and returns the new
+// Session. [Session.Flush] sends it once no other CALL of the CSMS waits
+// for its answer, so the CSMS keeps one CALL in flight (OCPP-J 1.6 section
+// 4.1.1). Queued CALLs go out in the order they were queued.
+//
+// It returns [ErrEmptyMessageId] for an empty message ID and
+// [ErrDuplicateMessageId] when the CALL in flight or a queued CALL has the
+// same message ID (OCPP-J 1.6 section 4.1.4). On an error the returned
+// Session is s.
+func (s Session) Enqueue(
+	messageId, action, frame string,
+) (Session, error) {
+	if messageId == "" {
+		return s, ErrEmptyMessageId
+	}
+
+	if s.ToStation.MessageId == messageId ||
+		slices.ContainsFunc(s.Outbox, func(out Outgoing) bool {
+			return out.Call && out.MessageId == messageId
+		}) {
+		return s, ErrDuplicateMessageId
+	}
+
+	s.Outbox = append(slices.Clip(s.Outbox), Outgoing{
+		Call:      true,
+		MessageId: messageId,
+		Action:    action,
+		Frame:     frame,
+	})
+
+	return s, nil
+}
+
+// Flush takes out of the outbox the frames that may go on the wire at now,
+// in the order they were added, and returns the new Session and those
+// frames. The caller writes them in that order.
+//
+// Every answer goes out: the station waits for it. A CALL goes out only
+// when no other CALL of the CSMS waits for its answer, and then it becomes
+// [Session.ToStation], with its deadline counted from now. At most one
+// CALL goes out, and the CALLs behind it keep their order. So an answer
+// that was added before a CALL reaches the wire before it.
+//
+// Flush does not drop a CALL that timed out: call [Session.Expire] first,
+// so that the next CALL can go.
+func (s Session) Flush(now time.Time) (Session, []Outgoing) {
+	var (
+		ready []Outgoing
+		kept  []Outgoing
+	)
+
+	for _, out := range s.Outbox {
+		switch {
+		case !out.Call:
+			ready = append(ready, out)
+		case s.ToStation.IsZero():
+			ready = append(ready, out)
+			s.ToStation = s.pendingCall(out.MessageId, out.Action, now)
+		default:
+			kept = append(kept, out)
+		}
+	}
+
+	s.Outbox = kept
+
+	return s, ready
+}
+
+// Resolve ends the CALL in flight that the CALLRESULT or CALLERROR of the
+// station with the given message ID answers. It returns the new Session
+// and the CALL that was pending, so the caller knows its Action. The next
+// queued CALL goes out at the next [Session.Flush].
+//
+// It returns [ErrNoPendingCall] when no CALL of the CSMS is in flight or
+// its message ID differs: a CALLRESULT or CALLERROR "MUST" carry the
+// message ID of the CALL it answers (OCPP-J 1.6 section 4.1.4). On an error
+// the returned Session is s.
 //
 // Resolve does not check the deadline: a late answer still ends the CALL.
 // Call [Session.Expire] first to drop the CALLs that have timed out.
-func (s Session) Resolve(
-	direction Direction,
-	messageId string,
-) (Session, PendingCall, error) {
-	if !direction.valid() {
-		return s, PendingCall{}, ErrInvalidDirection
-	}
-
-	call := s.callOf(direction)
+func (s Session) Resolve(messageId string) (Session, PendingCall, error) {
+	call := s.ToStation
 	if call.IsZero() || call.MessageId != messageId {
 		return s, PendingCall{}, ErrNoPendingCall
 	}
 
-	return s.withPending(direction, PendingCall{}), call, nil
+	s.ToStation = PendingCall{}
+
+	return s, call, nil
 }
 
-// Expire drops every pending CALL that has timed out at now. It returns
-// the new Session and the CALLs it dropped, CSMSToStation first.
+// Expire drops every pending CALL that has timed out at now, in either
+// direction. It returns the new Session and the CALLs it dropped: the CALL
+// of the CSMS first, then those of the station, oldest first.
+//
+// A CALL has timed out when "it has not been responded to, and an
+// implementation-dependent timeout interval has elapsed since the message
+// was sent" (OCPP-J 1.6 section 4.1.1). A dropped CALL of the station gets
+// no answer: [Session.Answer] refuses it.
 func (s Session) Expire(now time.Time) (Session, []PendingCall) {
 	var expired []PendingCall
 
-	for _, direction := range []Direction{CSMSToStation, StationToCSMS} {
-		call := s.callOf(direction)
+	if s.ToStation.TimedOut(now) {
+		expired = append(expired, s.ToStation)
+		s.ToStation = PendingCall{}
+	}
+
+	var kept []PendingCall
+
+	for _, call := range s.FromStation {
 		if call.TimedOut(now) {
 			expired = append(expired, call)
-			s = s.withPending(direction, PendingCall{})
+		} else {
+			kept = append(kept, call)
 		}
 	}
 
+	if len(kept) < len(s.FromStation) {
+		s.FromStation = kept
+	}
+
 	return s, expired
+}
+
+// Deadline returns the earliest deadline of the pending CALLs, and false
+// when no CALL is pending. The caller calls [Session.Expire] at that time,
+// so a CALL that gets no answer times out on time.
+func (s Session) Deadline() (time.Time, bool) {
+	var (
+		earliest time.Time
+		found    bool
+	)
+
+	calls := s.FromStation
+	if !s.ToStation.IsZero() {
+		calls = append([]PendingCall{s.ToStation}, calls...)
+	}
+
+	for _, call := range calls {
+		if !found || call.Deadline.Before(earliest) {
+			earliest, found = call.Deadline, true
+		}
+	}
+
+	return earliest, found
+}
+
+// clone returns s with its own copy of every slice, so that a change to
+// one never shows in the other.
+func (s Session) clone() Session {
+	s.FromStation = slices.Clone(s.FromStation)
+	s.Outbox = slices.Clone(s.Outbox)
+
+	return s
+}
+
+// pendingCall returns the PendingCall of a CALL sent at now, with the
+// deadline of the Session.
+func (s Session) pendingCall(
+	messageId, action string,
+	now time.Time,
+) PendingCall {
+	return PendingCall{
+		MessageId: messageId,
+		Action:    action,
+		SentAt:    now,
+		Deadline:  now.Add(s.timeout()),
+	}
 }
 
 // timeout returns Timeout, or ResponseTimeout when Timeout is zero or
@@ -133,25 +313,9 @@ func (s Session) timeout() time.Duration {
 	return s.Timeout
 }
 
-func (s Session) callOf(direction Direction) PendingCall {
-	switch direction {
-	case CSMSToStation:
-		return s.ToStation
-	case StationToCSMS:
-		return s.FromStation
-	default:
-		return PendingCall{}
+// hasMessageId returns a test for a PendingCall with the message ID.
+func hasMessageId(messageId string) func(PendingCall) bool {
+	return func(call PendingCall) bool {
+		return call.MessageId == messageId
 	}
-}
-
-// withPending returns s with call as the pending CALL of the direction,
-// which must be valid.
-func (s Session) withPending(direction Direction, call PendingCall) Session {
-	if direction == CSMSToStation {
-		s.ToStation = call
-	} else {
-		s.FromStation = call
-	}
-
-	return s
 }

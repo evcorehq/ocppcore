@@ -15,8 +15,10 @@ import "context"
 // that stops after Save has applied it, so the next delivery is a repeat.
 //
 // The caller handles one message in this order: [SessionStore.Seen], to
-// drop a repeat early; Load; [Session.Expire]; [Session.Begin] or
-// [Session.Resolve]; Save with the message's key.
+// drop a repeat early; Load; [Session.Expire]; the method of the message
+// ([Session.Receive], [Session.Answer], [Session.Enqueue] or
+// [Session.Resolve]); [Session.Flush]; Save with the message's key; then
+// it writes the frames that Flush returned.
 //
 // Each method returns [ErrNoSession] or [ErrDuplicateMessageId] where it
 // says so, and any other error from the backend as it is.
