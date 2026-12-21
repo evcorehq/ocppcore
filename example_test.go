@@ -3,6 +3,8 @@
 package ocppcore_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -151,4 +153,90 @@ func ExampleSession_Expire() {
 	// Output:
 	// timed out: 19223201 Reset
 	// in flight: false
+}
+
+// A station connects again. The newest connection wins: the core saves the
+// new session, closes the old connection and reports the CALLs of the old
+// one as failed. A late message of the old connection is dropped.
+func ExampleSession_CheckConnection() {
+	ctx := context.Background()
+
+	first, err := time.Parse(time.RFC3339, "2026-12-20T12:00:00Z")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	var store ocppcore.MemoryStore
+
+	older, err := connect("CS001", "conn-1", first).Enqueue(
+		"19223201", "Reset", `[2,"19223201","Reset",{"type":"Soft"}]`,
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	older, _ = older.Flush(first)
+
+	err = store.Save(ctx, older)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	// The same station connects again; the identity ignores case.
+	newer := connect("cs001", "conn-2", first.Add(time.Minute))
+
+	replaced, err := store.Load(ctx, newer.Identity)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	err = store.Save(ctx, newer)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println("close:", replaced.ConnectionId)
+
+	for _, call := range replaced.Unanswered() {
+		fmt.Println("failed:", call.MessageId, call.Action)
+	}
+
+	// A frame of the old connection arrives late.
+	current, err := store.Load(ctx, "CS001")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	err = current.CheckConnection("conn-1")
+	fmt.Println(errors.Is(err, ocppcore.ErrStaleConnection))
+	// Output:
+	// close: conn-1
+	// failed: 19223201 Reset
+	// true
+}
+
+// connect returns the empty session of a new connection, accepted at now.
+func connect(identity, connectionId string, now time.Time) ocppcore.Session {
+	return ocppcore.Session{
+		Identity:     identity,
+		ConnectionId: connectionId,
+		Subprotocol:  "ocpp1.6",
+		ConnectedAt:  now,
+		Timeout:      ocppcore.ResponseTimeout,
+		ToStation:    ocppcore.PendingCall{},
+		FromStation:  nil,
+		Outbox:       nil,
+	}
 }

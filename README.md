@@ -66,6 +66,10 @@ returned to the wire, in order.
   after it.
 - `Expire` drops the CALLs that timed out; call it first. `Deadline` says
   when the next CALL times out. No method reads the clock.
+- Newest connection wins: save an empty `Session` for the new connection,
+  close the old one and report each CALL of `Unanswered` as failed.
+  `CheckConnection` drops what the old connection still sends, and the
+  store refuses a late save of the old connection. Identities ignore case.
 
 ```go
 now := time.Now()

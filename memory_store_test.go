@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -51,8 +52,7 @@ func TestMemoryStoreNewestConnectionWins(t *testing.T) {
 	var store ocppcore.MemoryStore
 
 	older := newSession()
-	newer := older
-	newer.ConnectionId = connectionTwo
+	newer := newerSession()
 
 	wantNoError(t, store.Save(t.Context(), older))
 	wantNoError(t, store.Save(t.Context(), newer))
@@ -147,8 +147,7 @@ func TestMemoryStoreDeleteForgetsMessageIds(t *testing.T) {
 	var store ocppcore.MemoryStore
 
 	older := newSession()
-	newer := older
-	newer.ConnectionId = connectionTwo
+	newer := newerSession()
 	key := messageKey()
 
 	wantNoError(t, store.Save(t.Context(), older, key))
@@ -296,4 +295,62 @@ func messageKey() ocppcore.MessageKey {
 		Sender:       ocppcore.StationToCSMS,
 		MessageId:    messageIdA,
 	}
+}
+
+// A late Save of a replaced connection never undoes the newer one (engine
+// ADR 0013, newest connection wins).
+func TestMemoryStoreStaleSave(t *testing.T) {
+	t.Parallel()
+
+	var store ocppcore.MemoryStore
+
+	newer := newerSession()
+	wantNoError(t, store.Save(t.Context(), newer))
+
+	late := receive(t, newSession(), messageIdA, start())
+	key := messageKey()
+
+	err := store.Save(t.Context(), late, key)
+	wantError(t, err, ocppcore.ErrStaleConnection)
+	wantNotSeen(t, &store, key)
+
+	got, err := store.Load(t.Context(), identity)
+	wantNoError(t, err)
+
+	if !reflect.DeepEqual(got, newer) {
+		t.Errorf(loadMismatch, got, newer)
+	}
+}
+
+// Station identities are compared without regard to case (engine ADR
+// 0027).
+func TestMemoryStoreIdentityCase(t *testing.T) {
+	t.Parallel()
+
+	var store ocppcore.MemoryStore
+
+	key := messageKey()
+	wantNoError(t, store.Save(t.Context(), newSession(), key))
+
+	lower := strings.ToLower(identity)
+
+	got, err := store.Load(t.Context(), lower)
+	wantNoError(t, err)
+
+	if !reflect.DeepEqual(got, newSession()) {
+		t.Errorf(loadMismatch, got, newSession())
+	}
+
+	other := key
+	other.Identity = lower
+
+	seen, err := store.Seen(t.Context(), other)
+	wantNoError(t, err)
+
+	if !seen {
+		t.Errorf("Seen(%+v) = false, want true", other)
+	}
+
+	wantNoError(t, store.Delete(t.Context(), lower, connectionOne))
+	wantNotSeen(t, &store, key)
 }

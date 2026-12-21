@@ -280,6 +280,45 @@ func (s Session) Deadline() (time.Time, bool) {
 	return earliest, found
 }
 
+// CheckConnection returns [ErrStaleConnection] when connectionId is not
+// the connection of the Session, and nil when it is. The caller checks
+// every message of the station with it before it applies the message, so
+// that late messages of a replaced connection are dropped (engine ADR
+// 0013).
+func (s Session) CheckConnection(connectionId string) error {
+	if connectionId != s.ConnectionId {
+		return ErrStaleConnection
+	}
+
+	return nil
+}
+
+// Unanswered returns the CALLs of the CSMS that the station will never
+// answer once the connection of the Session is closed or replaced: the
+// CALL in flight, then the queued CALLs in order. A queued CALL never went
+// on the wire, so its SentAt and Deadline are zero. A new connection starts
+// with an empty Session, and the caller reports each of these CALLs as
+// failed.
+func (s Session) Unanswered() []PendingCall {
+	var calls []PendingCall
+	if !s.ToStation.IsZero() {
+		calls = append(calls, s.ToStation)
+	}
+
+	for _, out := range s.Outbox {
+		if out.Call {
+			calls = append(calls, PendingCall{
+				MessageId: out.MessageId,
+				Action:    out.Action,
+				SentAt:    time.Time{},
+				Deadline:  time.Time{},
+			})
+		}
+	}
+
+	return calls
+}
+
 // clone returns s with its own copy of every slice, so that a change to
 // one never shows in the other.
 func (s Session) clone() Session {
