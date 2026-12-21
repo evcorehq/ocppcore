@@ -61,10 +61,12 @@
 // an empty Session for the new connection, closes the old connection and
 // reports each CALL of [Session.Unanswered] as failed. Every later message
 // is checked with [Session.CheckConnection], so what the old connection
-// still sends is dropped with [ErrStaleConnection]. [SessionStore.Save]
-// refuses a Session older than the stored one, so a late write of the old
-// connection never undoes the new one. Station identities are compared
-// without regard to case (engine ADR 0027).
+// still sends is dropped with [ErrStaleConnection]. The newest connection
+// is the one of the latest Connect in the order the caller handles the
+// station's messages (engine ADR 0030 section 4), not the latest time: one
+// consumer handles a station's messages in order (engine ADR 0012), so a
+// Save always comes from the newest connection the caller has seen. Station
+// identities are compared without regard to case (engine ADR 0027).
 //
 // # SEND and CALLRESULTERROR
 //

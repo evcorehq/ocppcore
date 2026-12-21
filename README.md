@@ -68,8 +68,9 @@ returned to the wire, in order.
   when the next CALL times out. No method reads the clock.
 - Newest connection wins: save an empty `Session` for the new connection,
   close the old one and report each CALL of `Unanswered` as failed.
-  `CheckConnection` drops what the old connection still sends, and the
-  store refuses a late save of the old connection. Identities ignore case.
+  `CheckConnection` drops what the old connection still sends. The newest
+  connection is the latest Connect in message order, not the latest time.
+  Identities ignore case.
 
 ```go
 now := time.Now()

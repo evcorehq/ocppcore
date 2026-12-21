@@ -54,10 +54,6 @@ func (m *MemoryStore) Save(
 	defer m.mu.Unlock()
 
 	station := strings.ToLower(session.Identity)
-	if stored, ok := m.sessions[station]; ok &&
-		stored.ConnectedAt.After(session.ConnectedAt) {
-		return ErrStaleConnection
-	}
 
 	for _, key := range taken {
 		if _, ok := m.seen[key.normal()]; ok {
