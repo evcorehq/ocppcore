@@ -23,9 +23,8 @@ import "context"
 // A store compares station identities without regard to case (engine ADR
 // 0027): "CS001" and "cs001" are the same station.
 //
-// Each method returns [ErrNoSession], [ErrStaleConnection] or
-// [ErrDuplicateMessageId] where it says so, and any other error from the
-// backend as it is.
+// Each method returns [ErrNoSession] or [ErrDuplicateMessageId] where it
+// says so, and any other error from the backend as it is.
 type SessionStore interface {
 	// Load returns the session of the station with the given identity, or
 	// ErrNoSession.
@@ -34,12 +33,11 @@ type SessionStore interface {
 	// nothing.
 	Seen(ctx context.Context, key MessageKey) (bool, error)
 	// Save stores s and records every key in taken, in one atomic step. It
-	// replaces the session that has the same Identity, so a newer
-	// connection replaces an older one. When the stored session has a later
-	// ConnectedAt, s belongs to a replaced connection: Save stores nothing
-	// and returns ErrStaleConnection, so a late write of the old connection
-	// never undoes the new one. When a key in taken was recorded before,
-	// Save stores nothing and returns ErrDuplicateMessageId.
+	// replaces the session that has the same Identity, whatever its
+	// ConnectionId or ConnectedAt: the caller handles a station's messages
+	// in order, so the last Save is the newest connection. When a key in
+	// taken was recorded before, Save stores nothing and returns
+	// ErrDuplicateMessageId.
 	Save(ctx context.Context, s Session, taken ...MessageKey) error
 	// Delete forgets the message IDs recorded for the connection
 	// connectionId of the station, so the store does not grow with closed

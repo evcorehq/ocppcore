@@ -12,15 +12,16 @@ import (
 )
 
 const (
-	identity      = "CS001"
-	connectionOne = "conn-1"
-	connectionTwo = "conn-2"
-	messageIdA    = "19223201"
-	messageIdB    = "19223202"
-	messageIdC    = "19223203"
-	actionReset   = "Reset"
-	actionBoot    = "BootNotification"
-	subprotocol   = "ocpp1.6"
+	identity        = "CS001"
+	connectionOne   = "conn-1"
+	connectionTwo   = "conn-2"
+	connectionThree = "conn-3"
+	messageIdA      = "19223201"
+	messageIdB      = "19223202"
+	messageIdC      = "19223203"
+	actionReset     = "Reset"
+	actionBoot      = "BootNotification"
+	subprotocol     = "ocpp1.6"
 
 	// specCall and specResult are the example frames of OCPP-J 1.6
 	// sections 4.2.1 and 4.2.2. The package keeps frames as text and never

@@ -297,28 +297,25 @@ func messageKey() ocppcore.MessageKey {
 	}
 }
 
-// A late Save of a replaced connection never undoes the newer one (engine
-// ADR 0013, newest connection wins).
-func TestMemoryStoreStaleSave(t *testing.T) {
+// The newest connection is the latest Connect in message order, never the
+// later time: a reconnect on a gateway node whose clock runs behind still
+// wins (engine ADR 0030 section 4).
+func TestMemoryStoreNewestByOrderNotTime(t *testing.T) {
 	t.Parallel()
 
 	var store ocppcore.MemoryStore
 
-	newer := newerSession()
-	wantNoError(t, store.Save(t.Context(), newer))
+	wantNoError(t, store.Save(t.Context(), newerSession()))
 
-	late := receive(t, newSession(), messageIdA, start())
-	key := messageKey()
-
-	err := store.Save(t.Context(), late, key)
-	wantError(t, err, ocppcore.ErrStaleConnection)
-	wantNotSeen(t, &store, key)
+	reconnect := newSession()
+	reconnect.ConnectionId = connectionThree
+	wantNoError(t, store.Save(t.Context(), reconnect))
 
 	got, err := store.Load(t.Context(), identity)
 	wantNoError(t, err)
 
-	if !reflect.DeepEqual(got, newer) {
-		t.Errorf(loadMismatch, got, newer)
+	if !reflect.DeepEqual(got, reconnect) {
+		t.Errorf(loadMismatch, got, reconnect)
 	}
 }
 

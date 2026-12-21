@@ -30,8 +30,8 @@ var (
 		"ocppcore: message ID already used on this connection",
 	)
 
-	// ErrStaleConnection means the message or the session belongs to an
-	// older connection of the station. When a station connects again, the
+	// ErrStaleConnection means the message belongs to an older connection
+	// of the station. When a station connects again, the
 	// newest connection wins and the old one is closed (engine ADR 0013), so
 	// what the old connection still sends is dropped.
 	ErrStaleConnection = errors.New(
