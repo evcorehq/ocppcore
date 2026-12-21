@@ -28,7 +28,12 @@ type Session struct {
 	// Subprotocol is the WebSocket subprotocol agreed for the connection,
 	// such as "ocpp1.6" or "ocpp2.0.1". The package never reads it.
 	Subprotocol string
-	// ConnectedAt is when the connection was accepted.
+	// ConnectedAt is when the connection was accepted. The newest
+	// connection of a station wins by this time, so it must come from the
+	// connection itself, never from the clock of the process that handles
+	// it: a late or repeated Connect would then look newer. With the
+	// gateway contract of engine ADR 0030, take it from the time in the
+	// UUIDv7 connection id that the gateway made.
 	ConnectedAt time.Time
 	// Timeout is how long a CALL in either direction waits for its answer
 	// on this connection. Zero means [ResponseTimeout]. The spec leaves the
