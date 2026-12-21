@@ -28,8 +28,3 @@ func (d Direction) String() string {
 		return "Direction(" + strconv.Itoa(int(d)) + ")"
 	}
 }
-
-// valid reports whether d is one of the constants.
-func (d Direction) valid() bool {
-	return d == CSMSToStation || d == StationToCSMS
-}

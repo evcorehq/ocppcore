@@ -8,10 +8,26 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### ⚠ BREAKING CHANGES
+
+- `Session.Begin`, `Session.Pending`, `ErrCallInFlight` and
+  `ErrInvalidDirection` are gone. `Session.Resolve` takes only the message
+  ID: it ends the CALL of the CSMS. `Session.FromStation` is a list.
+
 ### Features
 
+- Add an ordered queue and an outbox to `Session`. `Enqueue` queues a CALL
+  of the CSMS, and `Flush` sends it once no other CALL of the CSMS is in
+  flight (OCPP-J section 4.1.1). `Flush` sends every answer at once, so a
+  CALLRESULT reaches the wire before any CALL of the CSMS that follows it.
+- Add `Session.Receive` and `Session.Answer` for the CALLs of the station.
+  `Receive` takes a second CALL while the first is pending, and the CSMS
+  answers both: section 4.1.1 binds the sender and gives the receiver no
+  rule.
+- Add `Session.Deadline`: when the next pending CALL times out. `Expire`
+  drops the CALLs of both directions that timed out.
 - Add `Session`, `PendingCall` and `Direction`: one pending CALL per
-  direction (OCPP-J section 4.1.1), with `Begin`, `Resolve` and `Expire`.
+  direction (OCPP-J section 4.1.1), with `Resolve` and `Expire`.
 - Add `ResponseTimeout` (30 s), the default timeout, with its spec source,
   and `Session.Timeout` for the timeout a station is configured with.
 - Add the `SessionStore` port and `MemoryStore`, so the session state lives
