@@ -1,6 +1,9 @@
+//go:build !functional && !integration
+
 package ocppcore_test
 
 import (
+	"errors"
 	"strconv"
 	"sync"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 const (
 	workers      = 8
+	oneWinner    = 1
 	loadMismatch = "Load = %+v, want %+v"
 )
 
@@ -169,6 +173,61 @@ func TestMemoryStoreConcurrent(t *testing.T) {
 	}
 
 	group.Wait()
+}
+
+// A message delivered twice is applied once (OCPP-J 1.6 section 4.1.4):
+// when workers save the same message key at once, exactly one Save wins and
+// every other one returns ErrDuplicateMessageId.
+func TestMemoryStoreConcurrentDuplicate(t *testing.T) {
+	t.Parallel()
+
+	var (
+		store ocppcore.MemoryStore
+		group sync.WaitGroup
+	)
+
+	key := messageKey()
+	errs := make(chan error, workers)
+
+	for worker := range workers {
+		group.Go(func() {
+			session := newSession()
+			session.Subprotocol = subprotocol + "-" + strconv.Itoa(worker)
+
+			errs <- store.Save(t.Context(), session, key)
+		})
+	}
+
+	group.Wait()
+	close(errs)
+
+	if wins := countWins(t, errs); wins != oneWinner {
+		t.Errorf("%d Save calls won, want %d", wins, oneWinner)
+	}
+
+	wantSeen(t, &store, key)
+}
+
+// countWins returns how many errors are nil, and fails the test for an
+// error other than ErrDuplicateMessageId.
+func countWins(t *testing.T, errs <-chan error) int {
+	t.Helper()
+
+	var wins int
+
+	for err := range errs {
+		if err == nil {
+			wins++
+
+			continue
+		}
+
+		if !errors.Is(err, ocppcore.ErrDuplicateMessageId) {
+			t.Errorf("Save = %v, want nil or ErrDuplicateMessageId", err)
+		}
+	}
+
+	return wins
 }
 
 // useStore runs every method of the store once for one station.
