@@ -109,7 +109,8 @@ func (s Session) Receive(
 //
 // It returns [ErrNoPendingCall] when no pending CALL of the station has the
 // message ID: the CALL was answered before, or it timed out and
-// [Session.Expire] dropped it. On an error the returned Session is s.
+// [Session.Expire] dropped it. The caller then drops the frame: the station
+// has stopped waiting for it. On an error the returned Session is s.
 func (s Session) Answer(
 	messageId, frame string,
 ) (Session, PendingCall, error) {
