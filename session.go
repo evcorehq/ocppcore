@@ -28,7 +28,12 @@ type Session struct {
 	// Subprotocol is the WebSocket subprotocol agreed for the connection,
 	// such as "ocpp1.6" or "ocpp2.0.1". The package never reads it.
 	Subprotocol string
-	// ConnectedAt is when the connection was accepted.
+	// ConnectedAt is when the connection was accepted. The newest
+	// connection of a station wins by this time, so it must come from the
+	// connection itself, never from the clock of the process that handles
+	// it: a late or repeated Connect would then look newer. With the
+	// gateway contract of engine ADR 0030, take it from the time in the
+	// UUIDv7 connection id that the gateway made.
 	ConnectedAt time.Time
 	// Timeout is how long a CALL in either direction waits for its answer
 	// on this connection. Zero means [ResponseTimeout]. The spec leaves the
@@ -109,7 +114,8 @@ func (s Session) Receive(
 //
 // It returns [ErrNoPendingCall] when no pending CALL of the station has the
 // message ID: the CALL was answered before, or it timed out and
-// [Session.Expire] dropped it. On an error the returned Session is s.
+// [Session.Expire] dropped it. The caller then drops the frame: the station
+// has stopped waiting for it. On an error the returned Session is s.
 func (s Session) Answer(
 	messageId, frame string,
 ) (Session, PendingCall, error) {
@@ -277,6 +283,45 @@ func (s Session) Deadline() (time.Time, bool) {
 	}
 
 	return earliest, found
+}
+
+// CheckConnection returns [ErrStaleConnection] when connectionId is not
+// the connection of the Session, and nil when it is. The caller checks
+// every message of the station with it before it applies the message, so
+// that late messages of a replaced connection are dropped (engine ADR
+// 0013).
+func (s Session) CheckConnection(connectionId string) error {
+	if connectionId != s.ConnectionId {
+		return ErrStaleConnection
+	}
+
+	return nil
+}
+
+// Unanswered returns the CALLs of the CSMS that the station will never
+// answer once the connection of the Session is closed or replaced: the
+// CALL in flight, then the queued CALLs in order. A queued CALL never went
+// on the wire, so its SentAt and Deadline are zero. A new connection starts
+// with an empty Session, and the caller reports each of these CALLs as
+// failed.
+func (s Session) Unanswered() []PendingCall {
+	var calls []PendingCall
+	if !s.ToStation.IsZero() {
+		calls = append(calls, s.ToStation)
+	}
+
+	for _, out := range s.Outbox {
+		if out.Call {
+			calls = append(calls, PendingCall{
+				MessageId: out.MessageId,
+				Action:    out.Action,
+				SentAt:    time.Time{},
+				Deadline:  time.Time{},
+			})
+		}
+	}
+
+	return calls
 }
 
 // clone returns s with its own copy of every slice, so that a change to

@@ -66,6 +66,16 @@ func newSession() ocppcore.Session {
 	}
 }
 
+// newerSession returns the session of a second connection of the same
+// station, accepted one minute after the first.
+func newerSession() ocppcore.Session {
+	session := newSession()
+	session.ConnectionId = connectionTwo
+	session.ConnectedAt = start().Add(time.Minute)
+
+	return session
+}
+
 // receive returns a new session with the station's CALL pending.
 func receive(
 	t *testing.T,

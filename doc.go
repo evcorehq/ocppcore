@@ -54,6 +54,18 @@
 // The package returns errors and leaves the decision to the caller. It
 // never panics, logs or exits.
 //
+// # Newest connection wins
+//
+// When a station connects again, the newest connection wins and the old
+// one is closed (engine ADR 0013). The caller loads the old Session, saves
+// an empty Session for the new connection, closes the old connection and
+// reports each CALL of [Session.Unanswered] as failed. Every later message
+// is checked with [Session.CheckConnection], so what the old connection
+// still sends is dropped with [ErrStaleConnection]. [SessionStore.Save]
+// refuses a Session older than the stored one, so a late write of the old
+// connection never undoes the new one. Station identities are compared
+// without regard to case (engine ADR 0027).
+//
 // # SEND and CALLRESULTERROR
 //
 // OCPP 2.1 adds two message types. A SEND "does not expect a response" and

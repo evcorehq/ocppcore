@@ -15,13 +15,17 @@ import "context"
 // that stops after Save has applied it, so the next delivery is a repeat.
 //
 // The caller handles one message in this order: [SessionStore.Seen], to
-// drop a repeat early; Load; [Session.Expire]; the method of the message
-// ([Session.Receive], [Session.Answer], [Session.Enqueue] or
-// [Session.Resolve]); [Session.Flush]; Save with the message's key; then
-// it writes the frames that Flush returned.
+// drop a repeat early; Load; [Session.CheckConnection]; [Session.Expire];
+// the method of the message ([Session.Receive], [Session.Answer],
+// [Session.Enqueue] or [Session.Resolve]); [Session.Flush]; Save with the
+// message's key; then it writes the frames that Flush returned.
 //
-// Each method returns [ErrNoSession] or [ErrDuplicateMessageId] where it
-// says so, and any other error from the backend as it is.
+// A store compares station identities without regard to case (engine ADR
+// 0027): "CS001" and "cs001" are the same station.
+//
+// Each method returns [ErrNoSession], [ErrStaleConnection] or
+// [ErrDuplicateMessageId] where it says so, and any other error from the
+// backend as it is.
 type SessionStore interface {
 	// Load returns the session of the station with the given identity, or
 	// ErrNoSession.
@@ -30,10 +34,12 @@ type SessionStore interface {
 	// nothing.
 	Seen(ctx context.Context, key MessageKey) (bool, error)
 	// Save stores s and records every key in taken, in one atomic step. It
-	// replaces the session that has the same Identity, whatever its
-	// ConnectionId, so a newer connection replaces an older one. When a key
-	// in taken was recorded before, Save stores nothing and returns
-	// ErrDuplicateMessageId.
+	// replaces the session that has the same Identity, so a newer
+	// connection replaces an older one. When the stored session has a later
+	// ConnectedAt, s belongs to a replaced connection: Save stores nothing
+	// and returns ErrStaleConnection, so a late write of the old connection
+	// never undoes the new one. When a key in taken was recorded before,
+	// Save stores nothing and returns ErrDuplicateMessageId.
 	Save(ctx context.Context, s Session, taken ...MessageKey) error
 	// Delete forgets the message IDs recorded for the connection
 	// connectionId of the station, so the store does not grow with closed

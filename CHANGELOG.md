@@ -26,6 +26,12 @@ with the section names of Conventional Changelog. The project follows
   rule.
 - Add `Session.Deadline`: when the next pending CALL times out. `Expire`
   drops the CALLs of both directions that timed out.
+- Newest connection wins (engine ADR 0013): add `Session.CheckConnection`
+  and `ErrStaleConnection`, to drop late messages of a replaced
+  connection, and `Session.Unanswered`, the CALLs of the CSMS to report as
+  failed. `SessionStore.Save` refuses a session older than the stored one.
+  `MemoryStore` compares identities without regard to case (engine ADR
+  0027).
 - Add `Session`, `PendingCall` and `Direction`: one pending CALL per
   direction (OCPP-J section 4.1.1), with `Resolve` and `Expire`.
 - Add `ResponseTimeout` (30 s), the default timeout, with its spec source,

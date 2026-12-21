@@ -2,6 +2,7 @@ package ocppcore
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -25,7 +26,7 @@ func (m *MemoryStore) Load(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	session, ok := m.sessions[identity]
+	session, ok := m.sessions[strings.ToLower(identity)]
 	if !ok {
 		return Session{}, ErrNoSession
 	}
@@ -38,7 +39,7 @@ func (m *MemoryStore) Seen(_ context.Context, key MessageKey) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	_, ok := m.seen[key]
+	_, ok := m.seen[key.normal()]
 
 	return ok, nil
 }
@@ -52,8 +53,14 @@ func (m *MemoryStore) Save(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	station := strings.ToLower(session.Identity)
+	if stored, ok := m.sessions[station]; ok &&
+		stored.ConnectedAt.After(session.ConnectedAt) {
+		return ErrStaleConnection
+	}
+
 	for _, key := range taken {
-		if _, ok := m.seen[key]; ok {
+		if _, ok := m.seen[key.normal()]; ok {
 			return ErrDuplicateMessageId
 		}
 	}
@@ -64,10 +71,10 @@ func (m *MemoryStore) Save(
 	}
 
 	for _, key := range taken {
-		m.seen[key] = struct{}{}
+		m.seen[key.normal()] = struct{}{}
 	}
 
-	m.sessions[session.Identity] = session.clone()
+	m.sessions[station] = session.clone()
 
 	return nil
 }
@@ -80,18 +87,28 @@ func (m *MemoryStore) Delete(
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	station := strings.ToLower(identity)
+
 	for key := range m.seen {
-		if key.Identity == identity && key.ConnectionId == connectionId {
+		if key.Identity == station && key.ConnectionId == connectionId {
 			delete(m.seen, key)
 		}
 	}
 
-	session, ok := m.sessions[identity]
+	session, ok := m.sessions[station]
 	if !ok || session.ConnectionId != connectionId {
 		return ErrNoSession
 	}
 
-	delete(m.sessions, identity)
+	delete(m.sessions, station)
 
 	return nil
+}
+
+// normal returns key with its identity in lower case, the form MemoryStore
+// keeps.
+func (key MessageKey) normal() MessageKey {
+	key.Identity = strings.ToLower(key.Identity)
+
+	return key
 }

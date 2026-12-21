@@ -462,3 +462,42 @@ func TestSessionNegativeTimeout(t *testing.T) {
 		t.Errorf("Deadline = %v, want %v", session.ToStation.Deadline, want)
 	}
 }
+
+// Late messages of a replaced connection are dropped (engine ADR 0013).
+func TestCheckConnection(t *testing.T) {
+	t.Parallel()
+
+	session := newerSession()
+
+	wantNoError(t, session.CheckConnection(connectionTwo))
+	wantError(t, session.CheckConnection(connectionOne),
+		ocppcore.ErrStaleConnection)
+}
+
+// When the connection closes, the CALL in flight and the queued CALLs of
+// the CSMS will never be answered.
+func TestUnanswered(t *testing.T) {
+	t.Parallel()
+
+	if calls := newSession().Unanswered(); calls != nil {
+		t.Errorf("Unanswered of an empty session = %+v, want nil", calls)
+	}
+
+	session := inFlight(t, newSession(), messageIdA, start())
+	session = enqueue(t, session, messageIdB)
+	session = receive(t, session, messageIdC, start())
+	session = answer(t, session, messageIdC)
+
+	want := []ocppcore.PendingCall{
+		session.ToStation,
+		{
+			MessageId: messageIdB,
+			Action:    actionReset,
+			SentAt:    time.Time{},
+			Deadline:  time.Time{},
+		},
+	}
+	if got := session.Unanswered(); !slices.Equal(got, want) {
+		t.Errorf("Unanswered = %+v, want %+v", got, want)
+	}
+}
