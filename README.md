@@ -52,7 +52,7 @@ go get github.com/evcorehq/ocppcore
 
 A `Session` is a value. Load it from a `SessionStore`, apply one message,
 flush the outbox and save the result. Then write the frames that `Flush`
-returned to the wire, in order.
+returned to the wire, in order, pass them to `Written` and save again.
 
 - `Enqueue` puts a CALL of the CSMS in the outbox. `Flush` sends it only
   when no other CALL of the CSMS is in flight, so the CSMS keeps one CALL in
@@ -64,6 +64,11 @@ returned to the wire, in order.
 - `Answer` ends a CALL of the station and puts its CALLRESULT or CALLERROR
   in the outbox. `Flush` sends an answer at once, before any CALL added
   after it.
+- `Written` drops the answers that you wrote to the wire. Until then every
+  `Flush` returns them again, so a crash between the save and the write
+  loses no answer. A CALL of the CSMS goes out at most once.
+- `Cancel` takes back a queued CALL that nobody waits for any more. A CALL
+  on the wire cannot be taken back.
 - `Expire` drops the CALLs that timed out; call it first. `Deadline` says
   when the next CALL times out. No method reads the clock.
 - Newest connection wins: save an empty `Session` for the new connection,

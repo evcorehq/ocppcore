@@ -15,10 +15,16 @@ import "context"
 // that stops after Save has applied it, so the next delivery is a repeat.
 //
 // The caller handles one message in this order: [SessionStore.Seen], to
-// drop a repeat early; Load; [Session.CheckConnection]; [Session.Expire];
+// spot a repeat early; Load; [Session.CheckConnection]; [Session.Expire];
 // the method of the message ([Session.Receive], [Session.Answer],
 // [Session.Enqueue] or [Session.Resolve]); [Session.Flush]; Save with the
-// message's key; then it writes the frames that Flush returned.
+// message's key; it writes the frames that Flush returned; and Save again
+// with the Session that [Session.Written] returns.
+//
+// A repeat can mean that an earlier process stopped after Save and before
+// it wrote the answer. So for a repeat the caller skips the method of the
+// message and still does the other steps, with no key to Save. Flush then
+// returns the answers that were never reported as written.
 //
 // A store compares station identities without regard to case (engine ADR
 // 0027): "CS001" and "cs001" are the same station.
