@@ -180,14 +180,14 @@ func (s Session) Enqueue(
 // taken back: it stays in flight until [Session.Resolve] or
 // [Session.Expire] ends it. On an error the returned Session is s.
 func (s Session) Cancel(messageId string) (Session, error) {
-	index := slices.IndexFunc(s.Outbox, func(out Outgoing) bool {
+	isCall := func(out Outgoing) bool {
 		return out.Call && out.MessageId == messageId
-	})
-	if index == notFound {
+	}
+	if !slices.ContainsFunc(s.Outbox, isCall) {
 		return s, ErrNoPendingCall
 	}
 
-	s.Outbox = slices.Delete(slices.Clone(s.Outbox), index, index+1)
+	s.Outbox = slices.DeleteFunc(slices.Clone(s.Outbox), isCall)
 
 	return s, nil
 }

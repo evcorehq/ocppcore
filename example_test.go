@@ -149,7 +149,9 @@ func ExampleSession_Written() {
 	session, _ = session.Flush(now) // saved, never written
 
 	session, sent := session.Flush(now)
-	fmt.Println("sent again:", sent[0].Frame)
+	for _, out := range sent {
+		fmt.Println("sent again:", out.Frame)
+	}
 
 	session = session.Written(sent)
 	fmt.Println("in the outbox:", len(session.Outbox))
