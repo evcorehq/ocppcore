@@ -122,6 +122,67 @@ func ExampleSession_Answer() {
 	// [2,"csms-1","ClearCache",{}]
 }
 
+// The process stops after it saved the session and before it wrote the
+// answer. The next Flush returns the answer again, until Written drops it.
+func ExampleSession_Written() {
+	now, err := time.Parse(time.RFC3339, "2026-12-20T12:00:00Z")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, err := ocppcore.Session{}.Receive("19223201", "Heartbeat", now)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, _, err = session.Answer("19223201", `[3,"19223201",{}]`)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, _ = session.Flush(now) // saved, never written
+
+	session, sent := session.Flush(now)
+	for _, out := range sent {
+		fmt.Println("sent again:", out.Frame)
+	}
+
+	session = session.Written(sent)
+	fmt.Println("in the outbox:", len(session.Outbox))
+	// Output:
+	// sent again: [3,"19223201",{}]
+	// in the outbox: 0
+}
+
+// The caller of a queued CALL gives up before the CALL is on the wire, so
+// the station never sees it.
+func ExampleSession_Cancel() {
+	session, err := ocppcore.Session{}.Enqueue(
+		"19223201", "Reset", `[2,"19223201","Reset",{"type":"Soft"}]`,
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, err = session.Cancel("19223201")
+	fmt.Println(len(session.Outbox), err)
+
+	// It is gone, so a second Cancel finds nothing.
+	_, err = session.Cancel("19223201")
+	fmt.Println(errors.Is(err, ocppcore.ErrNoPendingCall))
+	// Output:
+	// 0 <nil>
+	// true
+}
+
 // A CALL that gets no answer times out after ResponseTimeout.
 func ExampleSession_Expire() {
 	now, err := time.Parse(time.RFC3339, "2026-12-20T12:00:00Z")

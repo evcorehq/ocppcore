@@ -268,6 +268,8 @@ func TestFlushOrder(t *testing.T) {
 			got, answers)
 	}
 
+	session = session.Written(sent)
+
 	isCall := func(out ocppcore.Outgoing) bool { return out.Call }
 	if len(session.Outbox) != one ||
 		!slices.ContainsFunc(session.Outbox, isCall) {

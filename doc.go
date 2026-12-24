@@ -38,6 +38,10 @@
 // answer never waits behind a queued CALL. The outbox is part of the
 // Session, so it is saved with it.
 //
+// An answer stays in the outbox until the caller reports with
+// [Session.Written] that it wrote it. [Session.Cancel] takes back a queued
+// CALL that nobody waits for any more.
+//
 // # Timeouts
 //
 // [Session.Expire] drops the CALLs that have timed out at the time it is
@@ -89,7 +93,9 @@
 // store in memory; the engine keeps it in PostgreSQL.
 //
 // The caller saves the Session that Flush returns before it hands the
-// frames to the wire. A process that stops between the two loses those
-// frames: the station times out and sends its CALL again, and a CALL of the
-// CSMS times out. Writing first would risk the same CALL on the wire twice.
+// frames to the wire, and saves again after [Session.Written]. A process
+// that stops between the two saves loses no answer: the next Flush returns
+// it again, so an answer reaches the wire at least once. A CALL of the CSMS
+// goes out at most once: if it was not written, it times out. Sending it
+// again could make the station act on it twice.
 package ocppcore

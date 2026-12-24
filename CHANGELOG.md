@@ -10,12 +10,18 @@ with the section names of Conventional Changelog. The project follows
 
 ### ⚠ BREAKING CHANGES
 
+- `Session.Flush` keeps every answer in the outbox and returns it again at
+  each call. Pass the frames you wrote to the new `Session.Written` and save
+  the Session, or the answers go out again. A process that stops between the
+  save and the write no longer loses the answer to a CALL of the station.
 - `Session.Begin`, `Session.Pending`, `ErrCallInFlight` and
   `ErrInvalidDirection` are gone. `Session.Resolve` takes only the message
   ID: it ends the CALL of the CSMS. `Session.FromStation` is a list.
 
 ### Features
 
+- Add `Session.Cancel`, which takes back a queued CALL of the CSMS that
+  nobody waits for any more, so the station never acts on it.
 - Add an ordered queue and an outbox to `Session`. `Enqueue` queues a CALL
   of the CSMS, and `Flush` sends it once no other CALL of the CSMS is in
   flight (OCPP-J section 4.1.1). `Flush` sends every answer at once, so a

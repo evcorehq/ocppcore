@@ -51,9 +51,10 @@ type Session struct {
 	// second one, so the CSMS takes and answers each (see
 	// [Session.Receive]).
 	FromStation []PendingCall
-	// Outbox holds the frames that the CSMS wants to send and that are not
-	// on the wire yet, in the order they were added. [Session.Flush] takes
-	// them out.
+	// Outbox holds the CALLs that wait for their turn on the wire and the
+	// answers that the caller has not reported as written, in the order
+	// they were added. [Session.Flush] takes out a CALL, and
+	// [Session.Written] takes out an answer.
 	Outbox []Outgoing
 }
 
@@ -170,15 +171,46 @@ func (s Session) Enqueue(
 	return s, nil
 }
 
-// Flush takes out of the outbox the frames that may go on the wire at now,
-// in the order they were added, and returns the new Session and those
-// frames. The caller writes them in that order.
+// Cancel takes a queued CALL of the CSMS out of the outbox before it goes
+// on the wire, and returns the new Session. The caller cancels a CALL that
+// nobody waits for any more, so the station never acts on it.
 //
-// Every answer goes out: the station waits for it. A CALL goes out only
-// when no other CALL of the CSMS waits for its answer, and then it becomes
-// [Session.ToStation], with its deadline counted from now. At most one
-// CALL goes out, and the CALLs behind it keep their order. So an answer
-// that was added before a CALL reaches the wire before it.
+// It returns [ErrNoPendingCall] when no queued CALL has the message ID. A
+// CALL that [Session.Flush] returned before is on the wire and cannot be
+// taken back: it stays in flight until [Session.Resolve] or
+// [Session.Expire] ends it. On an error the returned Session is s.
+func (s Session) Cancel(messageId string) (Session, error) {
+	isCall := func(out Outgoing) bool {
+		return out.Call && out.MessageId == messageId
+	}
+	if !slices.ContainsFunc(s.Outbox, isCall) {
+		return s, ErrNoPendingCall
+	}
+
+	s.Outbox = slices.DeleteFunc(slices.Clone(s.Outbox), isCall)
+
+	return s, nil
+}
+
+// Flush returns the frames that may go on the wire at now, in the order
+// they were added, and the new Session. The caller saves that Session,
+// writes the frames in that order, passes them to [Session.Written] and
+// saves again.
+//
+// Every answer goes out: the station waits for it. It stays in the outbox
+// until Written drops it, and each Flush until then returns it again. So a
+// process that stops between the save and the write loses no answer. An
+// answer can then reach the wire twice; the station matches the first to
+// its CALL by the message ID (OCPP-J 1.6 section 4.1.4), and the second
+// matches no pending CALL.
+//
+// A CALL goes out only when no other CALL of the CSMS waits for its
+// answer. It then leaves the outbox and becomes [Session.ToStation], with
+// its deadline counted from now. At most one CALL goes out, and the CALLs
+// behind it keep their order. So an answer that was added before a CALL
+// reaches the wire before it. Flush returns a CALL only once, because the
+// station could act on it twice. When the process stops before it writes
+// the CALL, the CALL times out.
 //
 // Flush does not drop a CALL that timed out: call [Session.Expire] first,
 // so that the next CALL can go.
@@ -192,6 +224,7 @@ func (s Session) Flush(now time.Time) (Session, []Outgoing) {
 		switch {
 		case !out.Call:
 			ready = append(ready, out)
+			kept = append(kept, out)
 		case s.ToStation.IsZero():
 			ready = append(ready, out)
 			s.ToStation = s.pendingCall(out.MessageId, out.Action, now)
@@ -203,6 +236,22 @@ func (s Session) Flush(now time.Time) (Session, []Outgoing) {
 	s.Outbox = kept
 
 	return s, ready
+}
+
+// Written drops from the outbox the answers in frames, which the caller
+// wrote to the wire, and returns the new Session. The caller passes the
+// frames that [Session.Flush] returned, or the first of them when a write
+// failed. Written ignores the CALLs in frames: they left the outbox in
+// Flush.
+func (s Session) Written(frames []Outgoing) Session {
+	s.Outbox = slices.DeleteFunc(
+		slices.Clone(s.Outbox),
+		func(out Outgoing) bool {
+			return !out.Call && slices.Contains(frames, out)
+		},
+	)
+
+	return s
 }
 
 // Resolve ends the CALL in flight that the CALLRESULT or CALLERROR of the

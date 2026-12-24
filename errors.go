@@ -6,7 +6,8 @@ var (
 	// ErrNoPendingCall means no pending CALL has the given message ID, so a
 	// CALLRESULT or CALLERROR does not answer any CALL. Its message ID "MUST
 	// be equal to that of the CALL message" it answers (OCPP-J 1.6 section
-	// 4.1.4).
+	// 4.1.4). [Session.Cancel] returns it when no queued CALL has the
+	// message ID.
 	ErrNoPendingCall = errors.New(
 		"ocppcore: no pending CALL has this message ID",
 	)
