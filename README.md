@@ -10,7 +10,7 @@ shares: pending CALLs, the order of frames on the wire, timeouts and
 message IDs.
 
 > **Status:** in development, before v1.0.0. The API can change in any
-> commit. Other repositories pin this module by commit until v1.0.0.
+> version, so pin the one that you use.
 > [CHANGELOG.md](CHANGELOG.md) lists each change.
 
 ## Overview

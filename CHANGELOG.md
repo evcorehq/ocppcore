@@ -8,6 +8,10 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.1.0] - 2026-12-26
+
+The first release. The API can change in any version before v1.0.0.
+
 ### ⚠ BREAKING CHANGES
 
 - `Session.Flush` keeps every answer in the outbox and returns it again at
