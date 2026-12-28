@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.2.1] - 2026-12-28
+
 ### Bug Fixes
 
 - `registry`: a CALL with a lower security profile no longer opens a change. A
