@@ -30,7 +30,7 @@ standard library.
 | It does | It never does, and where that lives |
 | --- | --- |
 | Track the pending CALL of each direction | Parse or write OCPP-J messages: [ocpp16j](https://github.com/evcorehq/ocpp16j), [ocpp201j](https://github.com/evcorehq/ocpp201j), [ocpp21j](https://github.com/evcorehq/ocpp21j) |
-| Time out a CALL that gets no answer | Hold the WebSocket: [ocppj-ws](https://github.com/evcorehq/ocppj-ws) |
+| Time out a CALL that gets no answer | Hold the WebSocket: [ocppws](https://github.com/evcorehq/ocppws) |
 | Queue a CALL of the CSMS while one is in flight, and send answers before later CALLs | Know an OCPP message name or its rules: the version engines [ocpp16](https://github.com/evcorehq/ocpp16), [ocpp201](https://github.com/evcorehq/ocpp201), [ocpp21](https://github.com/evcorehq/ocpp21) |
 | Spot a message ID used twice, so a message delivered twice is applied once | Store sessions in a database: the store adapter of the engine |
 | Let the newest connection of a station win | Decide whether a station may connect: the core, [evcorehq/ocpp](https://github.com/evcorehq/ocpp) |

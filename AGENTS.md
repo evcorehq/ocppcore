@@ -23,7 +23,7 @@ What belongs elsewhere:
   [ocpp201j](https://github.com/evcorehq/ocpp201j) and
   [ocpp21j](https://github.com/evcorehq/ocpp21j). Do not parse a message
   here.
-- The WebSocket belongs to [ocppj-ws](https://github.com/evcorehq/ocppj-ws).
+- The WebSocket belongs to [ocppws](https://github.com/evcorehq/ocppws).
 - Message names and their rules belong to the version engines
   [ocpp16](https://github.com/evcorehq/ocpp16),
   [ocpp201](https://github.com/evcorehq/ocpp201) and
