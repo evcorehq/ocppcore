@@ -8,6 +8,14 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.2.2] - 2026-12-28
+
+### Bug Fixes
+
+- `registry`: `Admit` ignores a stored change to a lower security profile. A
+  database of v0.2.0 or earlier can hold one, and with profile 0 it still let
+  anyone connect as that station of OCPP 1.6 without a password.
+
 ### Build System
 
 - The workflow Weekly is now Full tests, and Weekly Security is now Security.
