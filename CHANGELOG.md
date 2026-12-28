@@ -8,6 +8,11 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### Build System
+
+- `scripts/release.sh` stops when the Full tests workflow did not pass for the
+  files that it releases.
+
 ## [v0.2.2] - 2026-12-28
 
 ### Bug Fixes
