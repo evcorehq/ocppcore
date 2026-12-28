@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.1.1] - 2026-12-28
+
 ### Build System
 
 - A release tag must have a signature of the maintainer again.
