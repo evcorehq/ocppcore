@@ -283,6 +283,41 @@ func TestStation_ProposeAgain(t *testing.T) {
 	}
 }
 
+// A CALL that opens its change again keeps its place: the change after it stays
+// open when the station accepts it.
+func TestStation_ProposeAgainKeepsOrder(t *testing.T) {
+	t.Parallel()
+
+	key, other := newPassword(t, newText), newPassword(t, otherText)
+	once := New(identity).
+		ProposeKey(firstChange, key.hash).
+		ProposeKey(secondChange, other.hash).
+		ProposeProfile(firstChange, ocppsecurity.ProfileBasic).
+		ProposeProfile(secondChange, ocppsecurity.ProfileTLSBasic)
+	twice := once.
+		ProposeKey(firstChange, key.hash).
+		ProposeProfile(firstChange, ocppsecurity.ProfileBasic)
+
+	if !twice.Equal(once) {
+		t.Errorf("station = %+v, want %+v", twice, once)
+	}
+}
+
+// A CALL with a lower profile opens no door: the station never goes back
+// (A05.FR.09), and profile 0 would let anyone in.
+func TestStation_LowerProfile(t *testing.T) {
+	t.Parallel()
+
+	key := newPassword(t, oldText)
+	station := onProfile(ocppsecurity.ProfileTLSBasic, key).
+		ProposeProfile(firstChange, ocppsecurity.ProfileNone).
+		ProposeProfile(secondChange, ocppsecurity.ProfileBasic)
+
+	refuse(t, station, plain(""))
+	refuse(t, station, plain(key.header))
+	admit(t, station, overTLS(key.header))
+}
+
 // A station that connects with a new profile keeps the later change to a
 // higher one, and loses the one to a lower one (A05.FR.09).
 func TestStation_LaterProfileStaysOpen(t *testing.T) {

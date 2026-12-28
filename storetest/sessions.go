@@ -110,13 +110,13 @@ func expectSession(
 	got, err := store.Load(t.Context(), station)
 	expectOK(t, load, err)
 
-	got, want = inUTC(got), inUTC(want)
+	got, want = normal(got), normal(want)
 	expectf(t, reflect.DeepEqual(got, want), "Load = %+v, want %+v", got, want)
 }
 
-// inUTC returns session with its times in UTC: a store may give back another
-// time zone.
-func inUTC(session ocppcore.Session) ocppcore.Session {
+// normal returns session with its times in UTC and nil for an empty list: a
+// store may give back another time zone, and an empty list that is not nil.
+func normal(session ocppcore.Session) ocppcore.Session {
 	session.ToStation = callInUTC(session.ToStation)
 	for index, call := range session.FromStation {
 		session.FromStation[index] = callInUTC(call)
@@ -124,7 +124,15 @@ func inUTC(session ocppcore.Session) ocppcore.Session {
 
 	session.ConnectedAt = session.ConnectedAt.UTC()
 
+	session.FromStation = nilWhenEmpty(session.FromStation)
+	session.Outbox = nilWhenEmpty(session.Outbox)
+
 	return session
+}
+
+// nilWhenEmpty returns nil for an empty list, and another list as it is.
+func nilWhenEmpty[E any](list []E) []E {
+	return append([]E(nil), list...)
 }
 
 func callInUTC(call ocppcore.PendingCall) ocppcore.PendingCall {
@@ -162,8 +170,8 @@ func checkSaveLoad(t *testing.T, store ocppcore.SessionStore) {
 	// The session that went in, not the one that Save gave back.
 	want := fullSession(start)
 	want.Revision = first.Revision
-	got := inUTC(first)
-	want = inUTC(want)
+	got := normal(first)
+	want = normal(want)
 	expectf(t, reflect.DeepEqual(got, want), "Save = %+v, want %+v", got, want)
 	expectSession(t, store, want)
 

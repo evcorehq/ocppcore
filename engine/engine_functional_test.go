@@ -561,28 +561,80 @@ func TestEngine_securityProfile(t *testing.T) {
 	})
 }
 
-// A network profile with the security profile that the station has changes
-// nothing (OCPP 2.0.1 and 2.1, A05.FR.07).
-func TestEngine_sameSecurityProfile(t *testing.T) {
+// A CALL with the security profile that the station has, or with a lower one,
+// opens no change (A05.FR.09). A network profile of OCPP 2.0.1 and 2.1 can hold
+// the one that the station has.
+func TestEngine_noHigherSecurityProfile(t *testing.T) {
 	t.Parallel()
 
 	forEach(t, func(t *testing.T, version protocol, rig rig) {
 		t.Helper()
 
-		if version.name == engine.OCPP16 {
-			return // OCPP 1.6 has no network profile.
-		}
-
+		ok(t, rig.stations.Update(t.Context(), station,
+			func(current registry.Station) registry.Station {
+				return current.SetProfile(ocppsecurity.ProfileBasic)
+			}))
 		rig.receive(t, version.boot)
-		ok(t, rig.send(t, fmt.Sprintf(
-			version.setProfile, ocppsecurity.ProfileNone,
-		)))
+
+		err := rig.send(t, fmt.Sprintf(
+			version.setProfile, ocppsecurity.ProfileBasic,
+		))
+		ok(t, err)
+		rig.receive(t, cleared)
+
+		if version.name == engine.OCPP16 {
+			ok(t, rig.send(t, fmt.Sprintf(
+				version.setProfile, ocppsecurity.ProfileNone,
+			)))
+		}
 
 		current, err := rig.stations.Station(t.Context(), station)
 		ok(t, err)
 
 		if len(current.ProfileChanges) != noChange {
 			t.Errorf("changes = %+v, want none", current.ProfileChanges)
+		}
+	})
+}
+
+// A network profile of OCPP 2.1 can hold a new password too. When Send refuses
+// its security profile, the password does not stay open.
+func TestEngine_refusedProfileOpensNoPassword(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		if version.name != engine.OCPP21 {
+			return
+		}
+
+		rig.receive(t, version.boot)
+
+		call := strings.ReplaceAll(version.setProfile, `"messageTimeout"`,
+			`"basicAuthPassword":"`+newPassword+`","messageTimeout"`)
+		err := rig.send(t, fmt.Sprintf(
+			call, ocppsecurity.ProfileTLSClientCertificate,
+		))
+		wantError(t, err, engine.ErrInvalidCall)
+		rig.wantPasswords(t, oldPassword)
+	})
+}
+
+// The caller of Read can use its buffer again.
+func TestEngine_Read_copiesFrame(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		buffer := []byte(clearCache)
+		message, err := rig.engine.Read(version.name, buffer)
+		ok(t, err)
+		clear(buffer)
+
+		if string(message.Frame) != clearCache {
+			t.Errorf("Frame = %q, want %q", message.Frame, clearCache)
 		}
 	})
 }

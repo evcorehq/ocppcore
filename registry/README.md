@@ -45,8 +45,9 @@ ProposeKey --> the CALL goes out --> Accept    the new password only
 
 `ProposeProfile` opens a change of the security profile. `Accept` leaves it
 open: the change ends when the station connects with the new profile, because a
-station that can't do so goes back to the old one. Package
-[`engine`](../engine) calls these methods for you.
+station that can't do so goes back to the old one. A profile that is not higher
+than the one of the station opens no change, because a station never goes back.
+Package [`engine`](../engine) calls these methods for you.
 
 A second change can follow while the first one is open. When the first one ends,
 the second stays open.

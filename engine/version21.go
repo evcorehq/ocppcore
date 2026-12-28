@@ -358,7 +358,7 @@ func (c credentials21) ProposeSecurityProfile(
 	messageId string,
 	profile ocppsecurity.Profile,
 ) error {
-	return c.changes.raiseProfile(ctx, identity.Value(), messageId, profile)
+	return c.changes.proposeProfile(ctx, identity.Value(), messageId, profile)
 }
 
 // Accept implements credentials.Store.

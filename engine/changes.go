@@ -36,8 +36,11 @@ func (c changes) proposeKey(
 	)
 }
 
-// proposeProfile opens a change of the security profile. It fails with
-// errNoCertificateSubject when no certificate fits the station.
+// proposeProfile opens a change to a higher security profile. Another profile
+// opens none: a network profile of OCPP 2.0.1 or 2.1 can hold the one that the
+// station has. It fails with errNoCertificateSubject when no certificate fits
+// the station, and then also ends the change of the password that the same CALL
+// opened.
 func (c changes) proposeProfile(
 	ctx context.Context,
 	identity, messageID string,
@@ -48,9 +51,10 @@ func (c changes) proposeProfile(
 	err := c.stations.Update(ctx, identity,
 		func(station registry.Station) registry.Station {
 			refused = !station.HasCertificateSubject() &&
+				profile > station.SecurityProfile &&
 				profile == ocppsecurity.ProfileTLSClientCertificate
 			if refused {
-				return station
+				return station.Discard(messageID)
 			}
 
 			return station.ProposeProfile(messageID, profile)
@@ -62,23 +66,6 @@ func (c changes) proposeProfile(
 
 	//nolint:wrapcheck // the store names its faults.
 	return err
-}
-
-// raiseProfile is proposeProfile for a profile above the one of the station.
-// It ignores another one: a network profile of OCPP 2.0.1 or 2.1 can hold the
-// security profile that the station has.
-func (c changes) raiseProfile(
-	ctx context.Context,
-	identity, messageID string,
-	profile ocppsecurity.Profile,
-) error {
-	station, err := c.stations.Station(ctx, identity)
-	if err != nil || profile <= station.SecurityProfile {
-		//nolint:wrapcheck // the store names its faults.
-		return err
-	}
-
-	return c.proposeProfile(ctx, identity, messageID, profile)
 }
 
 // accept ends a change that the station accepted.
