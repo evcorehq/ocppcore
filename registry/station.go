@@ -137,11 +137,18 @@ func (s Station) Equal(other Station) bool {
 // that connected with a higher profile can never go back (A05.FR.09). A later
 // change stays open, because its CALL can still reach the station.
 //
+// An open change to a lower profile does not count. ProposeProfile opens none,
+// but a database of ocppcore v0.2.0 or earlier can hold one.
+//
 // Profile 0 asks for nothing.
 func (s Station) Admit(request Request) (Station, error) {
 	// The new profile comes first: a request can match both profile 0 and
 	// a new one.
 	for index, change := range slices.Backward(s.ProfileChanges) {
+		if change.Profile <= s.SecurityProfile {
+			continue
+		}
+
 		admitted, ok := s.connect(change.Profile, request)
 		if ok {
 			return admitted.applyProfile(index), nil

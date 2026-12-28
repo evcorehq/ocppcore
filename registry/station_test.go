@@ -318,6 +318,28 @@ func TestStation_LowerProfile(t *testing.T) {
 	admit(t, station, overTLS(key.header))
 }
 
+// A database of an earlier version can hold an open change to a lower profile.
+// It opens no door either, and the other changes still count.
+func TestStation_StoredLowerProfile(t *testing.T) {
+	t.Parallel()
+
+	key := newPassword(t, oldText)
+	station := onProfile(ocppsecurity.ProfileBasic, key)
+	station.ProfileChanges = []ProfileChange{
+		{MessageID: firstChange, Profile: ocppsecurity.ProfileTLSBasic},
+		{MessageID: secondChange, Profile: ocppsecurity.ProfileNone},
+	}
+
+	refuse(t, station, plain(""))
+	admit(t, station, plain(key.header))
+
+	moved := admit(t, station, overTLS(key.header))
+	if moved.SecurityProfile != ocppsecurity.ProfileTLSBasic {
+		t.Errorf("profile = %v, want %v",
+			moved.SecurityProfile, ocppsecurity.ProfileTLSBasic)
+	}
+}
+
 // A station that connects with a new profile keeps the later change to a
 // higher one, and loses the one to a lower one (A05.FR.09).
 func TestStation_LaterProfileStaysOpen(t *testing.T) {
