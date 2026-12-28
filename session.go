@@ -29,10 +29,7 @@ type Session struct {
 	// such as "ocpp1.6" or "ocpp2.0.1". The package never reads it.
 	Subprotocol string
 	// ConnectedAt is when the connection was accepted. The package never
-	// compares it: the newest connection is the one of the latest Connect
-	// in the order the caller handles the station's messages, never the
-	// later time (engine ADR 0030 section 4), because the clocks of two
-	// gateway nodes can differ.
+	// compares it: the clocks of two servers can differ.
 	ConnectedAt time.Time
 	// Timeout is how long a CALL in either direction waits for its answer
 	// on this connection. Zero means [ResponseTimeout]. The spec leaves the
@@ -56,6 +53,10 @@ type Session struct {
 	// they were added. [Session.Flush] takes out a CALL, and
 	// [Session.Written] takes out an answer.
 	Outbox []Outgoing
+	// Revision counts the saves of the session. [SessionStore.Save] sets it,
+	// and refuses a Session with an older one, so that two processes never
+	// save over each other. Zero means that the Session was never saved.
+	Revision int64
 }
 
 // Outgoing is one frame that the CSMS sends to the station: a CALL, or the
@@ -70,6 +71,10 @@ type Outgoing struct {
 	Action string
 	// Frame is the OCPP-J message, as the caller wrote it.
 	Frame string
+	// Caller names who waits for the answer to a CALL of the CSMS, for example
+	// one process of several. The package never reads it: it keeps it with the
+	// CALL, up to the [PendingCall] that ends. It may be empty.
+	Caller string
 }
 
 // Receive records the CALL with the given message ID and Action that the
@@ -133,12 +138,13 @@ func (s Session) Answer(
 		MessageId: messageId,
 		Action:    "",
 		Frame:     frame,
+		Caller:    "",
 	})
 
 	return s, call, nil
 }
 
-// Enqueue puts a CALL of the CSMS in the outbox and returns the new
+// Enqueue puts call, a CALL of the CSMS, in the outbox and returns the new
 // Session. [Session.Flush] sends it once no other CALL of the CSMS waits
 // for its answer, so the CSMS keeps one CALL in flight (OCPP-J 1.6 section
 // 4.1.1). Queued CALLs go out in the order they were queued.
@@ -148,25 +154,21 @@ func (s Session) Answer(
 // same message ID (OCPP-J 1.6 section 4.1.4). On an error the returned
 // Session is s.
 func (s Session) Enqueue(
-	messageId, action, frame string,
+	call Outgoing,
 ) (Session, error) {
-	if messageId == "" {
+	if call.MessageId == "" {
 		return s, ErrEmptyMessageId
 	}
 
-	if s.ToStation.MessageId == messageId ||
+	if s.ToStation.MessageId == call.MessageId ||
 		slices.ContainsFunc(s.Outbox, func(out Outgoing) bool {
-			return out.Call && out.MessageId == messageId
+			return out.Call && out.MessageId == call.MessageId
 		}) {
 		return s, ErrDuplicateMessageId
 	}
 
-	s.Outbox = append(slices.Clip(s.Outbox), Outgoing{
-		Call:      true,
-		MessageId: messageId,
-		Action:    action,
-		Frame:     frame,
-	})
+	call.Call = true
+	s.Outbox = append(slices.Clip(s.Outbox), call)
 
 	return s, nil
 }
@@ -228,6 +230,7 @@ func (s Session) Flush(now time.Time) (Session, []Outgoing) {
 		case s.ToStation.IsZero():
 			ready = append(ready, out)
 			s.ToStation = s.pendingCall(out.MessageId, out.Action, now)
+			s.ToStation.Caller = out.Caller
 		default:
 			kept = append(kept, out)
 		}
@@ -333,19 +336,6 @@ func (s Session) Deadline() (time.Time, bool) {
 	return earliest, found
 }
 
-// CheckConnection returns [ErrStaleConnection] when connectionId is not
-// the connection of the Session, and nil when it is. The caller checks
-// every message of the station with it before it applies the message, so
-// that late messages of a replaced connection are dropped (engine ADR
-// 0013).
-func (s Session) CheckConnection(connectionId string) error {
-	if connectionId != s.ConnectionId {
-		return ErrStaleConnection
-	}
-
-	return nil
-}
-
 // Unanswered returns the CALLs of the CSMS that the station will never
 // answer once the connection of the Session is closed or replaced: the
 // CALL in flight, then the queued CALLs in order. A queued CALL never went
@@ -363,6 +353,7 @@ func (s Session) Unanswered() []PendingCall {
 			calls = append(calls, PendingCall{
 				MessageId: out.MessageId,
 				Action:    out.Action,
+				Caller:    out.Caller,
 				SentAt:    time.Time{},
 				Deadline:  time.Time{},
 			})
@@ -390,6 +381,7 @@ func (s Session) pendingCall(
 	return PendingCall{
 		MessageId: messageId,
 		Action:    action,
+		Caller:    "",
 		SentAt:    now,
 		Deadline:  now.Add(s.timeout()),
 	}

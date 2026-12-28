@@ -12,6 +12,9 @@ type PendingCall struct {
 	// it: it keeps it so that the caller can decode the CALLRESULT, which
 	// carries no Action.
 	Action string
+	// Caller names who waits for the answer, as [Outgoing] gives it. It is
+	// empty for a CALL of the station.
+	Caller string
 	// SentAt is when the CALL was sent.
 	SentAt time.Time
 	// Deadline is when the CALL times out: SentAt plus the timeout of the

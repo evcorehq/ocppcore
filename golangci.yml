@@ -38,6 +38,8 @@ linters:
       # Session is where every session starts, so both may be written empty.
       allow-empty-patterns:
         - '^github\.com/evcorehq/ocppcore\.(PendingCall|Session)$'
+        # The zero Message and Step stand for none, next to an error.
+        - '^github\.com/evcorehq/ocppcore/engine\.(Message|Step)$'
     wsl_v5:
       allow-first-in-block: true
       allow-whole-block: false
@@ -83,18 +85,37 @@ linters:
           # names it with its reason.
           allow:
             - $gostd
-            # ocppcore imports only the standard library.
+            # Every other module is a piece of the engine without a database:
+            # the version engines and the OCPP primitive libraries.
             - github.com/evcorehq/ocppcore
+            - github.com/evcorehq/ocpp16
+            - github.com/evcorehq/ocpp201
+            - github.com/evcorehq/ocpp21
+            - github.com/evcorehq/ocppsecurity
+          deny:
+            - pkg: database/sql
+              desc: only evcorehq/ocpp connects to a database
   exclusions:
     # Generated code (sqlc, buf, protoc) is not linted.
     generated: lax
     rules:
+      # Each OCPP version has its own types for the same parts, so the
+      # adapters of the versions look alike.
+      - path: engine/version.*\.go
+        linters:
+          - dupl
       # An enumeration constant takes its name and its value from the
       # spec, so a long one cannot be shortened or wrapped.
       - linters:
           - revive
         text: "line-length-limit"
         source: '^\s+\w+ \w+ = "[^"]*"$'
+      # A link definition of a doc comment stands on one line, or go doc does not
+      # read it as a link.
+      - linters:
+          - revive
+        text: "line-length-limit"
+        source: '^// \[[^]]+\]: https://'
       # The "// Output:" comment of an example must match the printed text
       # line by line, so a long output line cannot be wrapped.
       - path: example.*_test\.go
@@ -113,10 +134,12 @@ linters:
       - path: example.*_test\.go
         linters:
           - revive
-        text: "add-constant: string literal|cognitive-complexity"
+        text: "add-constant|cognitive-complexity"
       - path: example.*_test\.go
         linters:
+          - exhaustruct_v5
           - funlen
+          - goconst
 
 output:
   formats:

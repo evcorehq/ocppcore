@@ -8,6 +8,33 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-28
+
+### ⚠ BREAKING CHANGES
+
+- `SessionStore.Save` returns the Session with its new `Revision`, and
+  `ErrConflict` when the stored session changed since the caller loaded it. So a
+  process that lost its hold on a station never undoes the work of another one.
+  A store never gives the same `Revision` to a station again, also not after
+  `Delete`.
+- `Session.Enqueue` takes an `Outgoing`. Its new field `Caller` names who waits
+  for the answer. The session keeps it with the CALL, and gives it back in the
+  `PendingCall`. A store must keep it too.
+- `Session.CheckConnection` and `ErrStaleConnection` are gone. Which connection
+  of a station counts is not a rule of OCPP. Compare `Session.ConnectionId`.
+
+### Features
+
+- Add package `engine`: one `Engine` that serves OCPP 1.6, 2.0.1 and 2.1. It
+  answers each message of a station, applies the rules for a CALL of the CSMS,
+  and follows the changes of passwords and security profiles. It needs no
+  database: the caller gives it the stores.
+- Add package `registry`, from evcorehq/ocpp: the password and the security
+  profile of each station, and who may connect.
+- Each package has a README, and more examples run in the documentation.
+- Add package `storetest`: the checks for the stores that a team writes for its
+  own database.
+
 ### Build System
 
 - CI and the Weekly workflow run the tests on the latest stable Go only. The

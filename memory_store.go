@@ -14,6 +14,8 @@ type MemoryStore struct {
 	mu       sync.Mutex
 	sessions map[string]Session
 	seen     map[MessageKey]struct{}
+	// saves counts every Save, so no Revision comes back after a Delete.
+	saves int64
 }
 
 var _ SessionStore = (*MemoryStore)(nil)
@@ -49,7 +51,7 @@ func (m *MemoryStore) Save(
 	_ context.Context,
 	session Session,
 	taken ...MessageKey,
-) error {
+) (Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -57,8 +59,12 @@ func (m *MemoryStore) Save(
 
 	for _, key := range taken {
 		if _, ok := m.seen[key.normal()]; ok {
-			return ErrDuplicateMessageId
+			return session, ErrDuplicateMessageId
 		}
+	}
+
+	if m.sessions[station].Revision != session.Revision {
+		return session, ErrConflict
 	}
 
 	if m.sessions == nil {
@@ -70,9 +76,11 @@ func (m *MemoryStore) Save(
 		m.seen[key.normal()] = struct{}{}
 	}
 
+	m.saves++
+	session.Revision = m.saves
 	m.sessions[station] = session.clone()
 
-	return nil
+	return session, nil
 }
 
 // Delete implements [SessionStore].

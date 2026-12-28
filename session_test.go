@@ -18,6 +18,7 @@ func TestReceiveRecordsPendingCall(t *testing.T) {
 	want := []ocppcore.PendingCall{{
 		MessageId: messageIdA,
 		Action:    actionBoot,
+		Caller:    "",
 		SentAt:    start(),
 		Deadline:  start().Add(ocppcore.ResponseTimeout),
 	}}
@@ -129,6 +130,7 @@ func TestAnswerQueuesFrame(t *testing.T) {
 		MessageId: messageIdA,
 		Action:    "",
 		Frame:     specResult,
+		Caller:    "",
 	}}
 	if !slices.Equal(got.Outbox, want) {
 		t.Errorf("Outbox = %+v, want %+v", got.Outbox, want)
@@ -238,7 +240,7 @@ func TestEnqueueErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := session.Enqueue(test.messageId, actionReset, specCall)
+			got, err := session.Enqueue(resetCall(test.messageId))
 			wantError(t, err, test.want)
 
 			if !reflect.DeepEqual(got, session) {
@@ -413,6 +415,7 @@ func TestPendingCallTimedOut(t *testing.T) {
 	call := ocppcore.PendingCall{
 		MessageId: messageIdA,
 		Action:    actionReset,
+		Caller:    "",
 		SentAt:    start(),
 		Deadline:  start().Add(time.Second),
 	}
@@ -465,17 +468,6 @@ func TestSessionNegativeTimeout(t *testing.T) {
 	}
 }
 
-// Late messages of a replaced connection are dropped (engine ADR 0013).
-func TestCheckConnection(t *testing.T) {
-	t.Parallel()
-
-	session := newerSession()
-
-	wantNoError(t, session.CheckConnection(connectionTwo))
-	wantError(t, session.CheckConnection(connectionOne),
-		ocppcore.ErrStaleConnection)
-}
-
 // When the connection closes, the CALL in flight and the queued CALLs of
 // the CSMS will never be answered.
 func TestUnanswered(t *testing.T) {
@@ -495,6 +487,7 @@ func TestUnanswered(t *testing.T) {
 		{
 			MessageId: messageIdB,
 			Action:    actionReset,
+			Caller:    caller,
 			SentAt:    time.Time{},
 			Deadline:  time.Time{},
 		},
