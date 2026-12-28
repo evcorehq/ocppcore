@@ -6,34 +6,36 @@ the tools you need, the commands to run and the rules of the project.
 
 ## What this repository is
 
-`ocppcore` holds the OCPP-J session mechanics that every OCPP version
-shares: pending CALLs, timeouts and message IDs.
+`ocppcore` is the OCPP logic of a CSMS, without a database. Any team can take
+it and connect it to its own database.
 
-What belongs here: the rules of OCPP-J section 4.1 that hold for every
-version. One CALL in flight per direction per connection (4.1.1), the
-timeout of a CALL (4.1.1), message IDs unique per sender and connection
-(4.1.4), the newest connection of a station winning, and how SEND and
-CALLRESULTERROR (OCPP 2.1 Part 4, 4.2.3 and 4.2.4) relate to a pending
-CALL. Each timeout value cites its spec source.
+What belongs here: every rule of the OCPP spec that more than one version has.
+
+| Package | What it holds |
+| --- | --- |
+| `ocppcore` | The session: the rules of OCPP-J section 4.1. One CALL in flight per direction per connection (4.1.1), the timeout of a CALL (4.1.1), message IDs unique per sender and connection (4.1.4). It parses no message and never names an Action |
+| `engine` | One engine that serves OCPP 1.6, 2.0.1 and 2.1, and the rules that the versions share |
+| `registry` | The password and the security profile of each station, and who may connect |
+| `storetest` | The checks for the stores of a database |
 
 What belongs elsewhere:
 
 - The JSON form of OCPP-J messages, the message ID length and the error
   codes belong to [ocpp16j](https://github.com/evcorehq/ocpp16j),
   [ocpp201j](https://github.com/evcorehq/ocpp201j) and
-  [ocpp21j](https://github.com/evcorehq/ocpp21j). Do not parse a message
-  here.
-- The WebSocket belongs to [ocppws](https://github.com/evcorehq/ocppws).
-- Message names and their rules belong to the version engines
+  [ocpp21j](https://github.com/evcorehq/ocpp21j).
+- A rule that only one version has belongs to its version engine:
   [ocpp16](https://github.com/evcorehq/ocpp16),
-  [ocpp201](https://github.com/evcorehq/ocpp201) and
-  [ocpp21](https://github.com/evcorehq/ocpp21). This package never names an
-  Action.
-- The PostgreSQL store belongs to the engine. Here the stores are ports
-  (interfaces), with an in-memory version for tests.
+  [ocpp201](https://github.com/evcorehq/ocpp201) or
+  [ocpp21](https://github.com/evcorehq/ocpp21).
+- What the OCPP spec does not ask for belongs to
+  [ocpp](https://github.com/evcorehq/ocpp): connections, locks, the gateway,
+  the APIs, operators and the database.
 
-The package keeps no state in memory and no package-level variables other
-than its sentinel errors. It imports only the standard library.
+No package opens a database or a network connection. The linter refuses an
+import of `database/sql`. The stores are ports (interfaces), with an in-memory
+version. The packages keep no state in memory, and no package-level variables
+other than their errors and zero values.
 
 ## Terminology
 
@@ -45,7 +47,7 @@ reading the spec.
 | CALL, CALLRESULT, CALLERROR | Message types 2, 3 and 4 (section 4.1.3) |
 | CALLRESULTERROR, SEND | Message types 5 and 6, OCPP 2.1 only (Part 4, 4.2.3 and 4.2.4) |
 | Message ID (MessageId, UniqueId in 1.6) | The string that matches a CALLRESULT or CALLERROR to its CALL (section 4.1.4) |
-| Action | The OCPP message name in a CALL or SEND. This package keeps it, never reads it |
+| Action | The OCPP message name in a CALL or SEND. The session keeps it, never reads it |
 | Pending CALL | A CALL that "has not been responded to" and has not "timed out" (section 4.1.1) |
 | Station identity | The last segment of the WebSocket URL path (section 3.1.1) |
 | Charging Station, CSMS | The two parties. In OCPP 1.6: Charge Point and Central System |
@@ -112,7 +114,7 @@ The `Makefile` is the same in every Go repository of the engine.
   table of the README, with its reason. Logging is `log/slog`. Tests use
   `testing` only: no testify.
 - **One way imports.** Pieces import from the low pieces up to the two
-  programs. No piece imports `ocppgateway` or `evcorehq/ocpp`.
+  programs. No piece imports `ocpp-gateway` or `evcorehq/ocpp`.
 - **Domain code is pure.** Domain packages import only the OCPP primitive
   libraries. They know no SQL, no gRPC, no queue and no websocket. Stores,
   queues and APIs are ports, with adapters in their own sub-packages.
@@ -136,5 +138,9 @@ The `Makefile` is the same in every Go repository of the engine.
   Mark a breaking change with `type!:` or a `BREAKING CHANGE:` footer.
 - **No AI attribution** in commits, pull requests, issues, reviews or code
   comments.
+- **Every package folder has a `README.md`.** It says what the package is for,
+  how to use it, how it works and which file holds what. The godoc is the
+  reference: the README links to it and does not repeat it. Each exported type
+  that a caller starts from has a runnable `Example`.
 - **Plain language** (ISO 24495-1) in docs, godoc and error text: lead with
   the point, short sentences, active voice.

@@ -31,11 +31,10 @@ var (
 		"ocppcore: message ID already used on this connection",
 	)
 
-	// ErrStaleConnection means the message belongs to an older connection
-	// of the station. When a station connects again, the
-	// newest connection wins and the old one is closed (engine ADR 0013), so
-	// what the old connection still sends is dropped.
-	ErrStaleConnection = errors.New(
-		"ocppcore: connection replaced by a newer one",
+	// ErrConflict means that the session changed in the store since the
+	// caller loaded it, so [SessionStore.Save] stored nothing. The caller
+	// loads the session again and applies the message again.
+	ErrConflict = errors.New(
+		"ocppcore: session changed since it was loaded",
 	)
 )

@@ -1,14 +1,24 @@
-// Package ocppcore holds the session mechanics of OCPP-J that every OCPP
-// version shares: the pending CALLs of each direction, the queue of CALLs
-// that wait, the order of the frames on the wire, timeouts, and the
-// message IDs already taken on a connection.
+// Package ocppcore is the OCPP logic of a CSMS, without a database. It serves
+// OCPP 1.6, 2.0.1 and 2.1. A team connects it to its own database: it writes
+// the stores and checks them with package storetest.
 //
-// The package knows no OCPP message name and parses no JSON. The caller
-// parses each message with the OCPP-J library of its version (such as
-// github.com/evcorehq/ocpp16j or github.com/evcorehq/ocpp21j) and tells
-// the package what it saw: a CALL with its message ID and Action, or the
-// message ID of a CALLRESULT or CALLERROR. It imports only the standard
-// library.
+//   - Package engine applies the rules of the three versions to each message
+//     of a station. Start there.
+//   - Package registry keeps the password and the security profile of each
+//     station, and tells whether a station may connect.
+//   - Package storetest checks the stores of a database.
+//   - This package holds the session of a station: the rules of OCPP-J that
+//     every version shares.
+//
+// # The session
+//
+// A [Session] holds the pending CALLs of each direction, the queue of CALLs
+// that wait, the order of the frames on the wire, timeouts, and the message
+// IDs already taken on a connection.
+//
+// This package knows no OCPP message name and parses no JSON. The caller,
+// package engine for example, tells it what it saw: a CALL with its message ID
+// and Action, or the message ID of a CALLRESULT or CALLERROR.
 //
 // # One CALL in flight per direction
 //
@@ -58,19 +68,13 @@
 // The package returns errors and leaves the decision to the caller. It
 // never panics, logs or exits.
 //
-// # Newest connection wins
+// # A new connection
 //
-// When a station connects again, the newest connection wins and the old
-// one is closed (engine ADR 0013). The caller loads the old Session, saves
-// an empty Session for the new connection, closes the old connection and
-// reports each CALL of [Session.Unanswered] as failed. Every later message
-// is checked with [Session.CheckConnection], so what the old connection
-// still sends is dropped with [ErrStaleConnection]. The newest connection
-// is the one of the latest Connect in the order the caller handles the
-// station's messages (engine ADR 0030 section 4), not the latest time: one
-// consumer handles a station's messages in order (engine ADR 0012), so a
-// Save always comes from the newest connection the caller has seen. Station
-// identities are compared without regard to case (engine ADR 0027).
+// When a station connects again, the caller saves an empty Session for the
+// new connection, with the Revision of the old one, and reports each CALL of
+// [Session.Unanswered] as failed. Which connection of a station counts is not
+// a rule of OCPP, so the caller decides it. Station identities are compared
+// without regard to case (OCPP 2.0.1 and 2.1 Part 2, identifierString).
 //
 // # SEND and CALLRESULTERROR
 //
@@ -90,7 +94,11 @@
 // the messages may deliver one twice. [SessionStore.Save] stores the Session
 // and records the message ID in one atomic step, so a process that stops
 // half way never loses a CALL nor applies it twice. [MemoryStore] is the
-// store in memory; the engine keeps it in PostgreSQL.
+// store in memory.
+//
+// Each save gives the Session a new Revision, and Save refuses a Session that
+// another process saved in the meantime. So two processes never save over each
+// other. A Revision never comes back, also not after [SessionStore.Delete].
 //
 // The caller saves the Session that Flush returns before it hands the
 // frames to the wire, and saves again after [Session.Written]. A process

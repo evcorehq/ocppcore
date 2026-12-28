@@ -5,9 +5,8 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/evcorehq/ocppcore?logo=go)](#requirements)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`ocppcore` holds the OCPP-J session mechanics that every OCPP version
-shares: pending CALLs, the order of frames on the wire, timeouts and
-message IDs.
+`ocppcore` is the OCPP logic of a CSMS, without a database: OCPP 1.6, 2.0.1 and
+2.1 behind one engine. Connect it to your own database and your own network.
 
 > **Status:** in development, before v1.0.0. The API can change in any
 > version, so pin the one that you use.
@@ -15,28 +14,26 @@ message IDs.
 
 ## Overview
 
-`ocppcore` keeps the rules of OCPP-J that hold for every OCPP version: one
-CALL in flight per direction on each connection, the timeout of a CALL, and
-message IDs that a sender never uses twice on one connection (OCPP-J 1.6,
-OCPP 2.0.1 and OCPP 2.1 Part 4, section 4.1). It also knows the two message
-types that OCPP 2.1 adds: SEND, which needs no answer, and CALLRESULTERROR.
+`ocppcore` holds the rules of the OCPP spec that a CSMS needs. It joins the
+engines of the three versions ([ocpp16](https://github.com/evcorehq/ocpp16),
+[ocpp201](https://github.com/evcorehq/ocpp201) and
+[ocpp21](https://github.com/evcorehq/ocpp21)) and adds what they share. It opens
+no database and no network connection, and holds no state in memory: the state
+sits behind store ports that you implement.
 
-It knows no OCPP message name and parses no JSON. The caller parses each
-message with the OCPP-J library of its version and tells `ocppcore` what it
-saw. `ocppcore` holds no state in memory: the session state sits behind a
-store port, so any process can serve any station. It imports only the
-standard library.
+| Package | What it holds |
+| --- | --- |
+| [`engine`](engine) | One `Engine` for the three versions. It answers each message of a station, and applies the rules for a CALL of the CSMS |
+| [`registry`](registry) | The password and the security profile of each station, and who may connect |
+| `ocppcore` (this folder) | The session of a station: one CALL in flight, timeouts, message IDs and the order of the frames |
+| [`storetest`](storetest) | The checks for the stores that you write |
 
 | It does | It never does, and where that lives |
 | --- | --- |
-| Track the pending CALL of each direction | Parse or write OCPP-J messages: [ocpp16j](https://github.com/evcorehq/ocpp16j), [ocpp201j](https://github.com/evcorehq/ocpp201j), [ocpp21j](https://github.com/evcorehq/ocpp21j) |
-| Time out a CALL that gets no answer | Hold the WebSocket: [ocppws](https://github.com/evcorehq/ocppws) |
-| Queue a CALL of the CSMS while one is in flight, and send answers before later CALLs | Know an OCPP message name or its rules: the version engines [ocpp16](https://github.com/evcorehq/ocpp16), [ocpp201](https://github.com/evcorehq/ocpp201), [ocpp21](https://github.com/evcorehq/ocpp21) |
-| Spot a message ID used twice, so a message delivered twice is applied once | Store sessions in a database: the store adapter of the engine |
-| Let the newest connection of a station win | Decide whether a station may connect: the core, [evcorehq/ocpp](https://github.com/evcorehq/ocpp) |
-
-`ocppcore` is one piece of the evcore OCPP engine. Every piece can be used
-alone, by any project.
+| Parse, check and answer each message of a station | Hold the WebSocket: [ocppws](https://github.com/evcorehq/ocppws) |
+| Queue a CALL of the CSMS while one is in flight, and time out one without an answer | Lock a station, or run its connections: the engine program, [evcorehq/ocpp](https://github.com/evcorehq/ocpp) |
+| Follow each change of a password or security profile, also when an answer is lost | Keep them in a database: your stores, or those of evcorehq/ocpp |
+| Ask a `Decider` for each business answer, and use the fallback of the spec without one | Decide who may charge: your CSMS |
 
 ## Requirements
 
@@ -49,6 +46,54 @@ go get github.com/evcorehq/ocppcore
 ```
 
 ## Usage
+
+### Connect your database
+
+Write a store for each port, and check it in its tests:
+
+| Port | What it keeps | Check | In memory |
+| --- | --- | --- | --- |
+| `ocppcore.SessionStore` | The session of each connected station | `storetest.Sessions` | `ocppcore.MemoryStore` |
+| `registry.Store` | The stations and their credentials | `storetest.Stations` | `registry.Memory` |
+| `dispatch.Store` of ocpp16 | Charge Points, transactions and events | `storetest.Store16` | `memstore` of ocpp16 |
+| `store.Store` of ocpp201 | Charging Stations, transactions, reports and events | `storetest.Store201` | `memstore` of ocpp201 |
+| `store.Store` of ocpp21 | Charging Stations, transactions, reports and events | `storetest.Store21` | `memstore` of ocpp21 |
+
+```go
+func TestSessions(t *testing.T) {
+    storetest.Sessions(t, func(t *testing.T) ocppcore.SessionStore {
+        return mydb.NewSessions(emptyDatabase(t))
+    })
+}
+```
+
+### Handle a message
+
+Leave out the stores of the versions that you do not serve.
+
+```go
+csms := engine.New(engine.Config{
+    Stations: stations,
+    Store16:  store16,
+    Store21:  store21,
+})
+
+message, err := csms.Read(session.Subprotocol, frame)
+// ...
+step, err := csms.Receive(ctx, session, message, time.Now())
+// ...
+session, frames := step.Session.Flush(time.Now())
+session, err = sessions.Save(ctx, session, step.Taken...)
+// write the frames to the station, then:
+session, err = sessions.Save(ctx, session.Written(frames))
+```
+
+The [runnable example](engine/example_functional_test.go) is a small CSMS
+without a database. The package documentation of
+[`engine`](https://pkg.go.dev/github.com/evcorehq/ocppcore/engine) lists the
+steps, with what to do for a malformed frame and for a message that comes twice.
+
+### The session alone
 
 A `Session` is a value. Load it from a `SessionStore`, apply one message,
 flush the outbox and save the result. Then write the frames that `Flush`
@@ -71,11 +116,10 @@ returned to the wire, in order, pass them to `Written` and save again.
   on the wire cannot be taken back.
 - `Expire` drops the CALLs that timed out; call it first. `Deadline` says
   when the next CALL times out. No method reads the clock.
-- Newest connection wins: save an empty `Session` for the new connection,
-  close the old one and report each CALL of `Unanswered` as failed.
-  `CheckConnection` drops what the old connection still sends. The newest
-  connection is the latest Connect in message order, not the latest time.
-  Identities ignore case.
+- `Save` returns the `Session` with a new `Revision`, and refuses one that
+  changed since you loaded it, with `ErrConflict`. For a new connection of a
+  station, save an empty `Session` with the `Revision` of the old one, and
+  report each CALL of `Unanswered` as failed. Identities ignore case.
 
 ```go
 now := time.Now()
@@ -87,8 +131,13 @@ session := ocppcore.Session{
     Timeout:      ocppcore.ResponseTimeout,
 }
 
-session, _ = session.Enqueue("19223201", "Reset", soft) // soft, hard: frames
-session, _ = session.Enqueue("19223202", "Reset", hard)
+// soft and hard are frames.
+session, _ = session.Enqueue(ocppcore.Outgoing{
+    MessageId: "19223201", Action: "Reset", Frame: soft,
+})
+session, _ = session.Enqueue(ocppcore.Outgoing{
+    MessageId: "19223202", Action: "Reset", Frame: hard,
+})
 
 session, sent := session.Flush(now)
 // sent holds the first CALL only. The second waits in session.Outbox.
@@ -118,7 +167,12 @@ modules:
 
 | Module | Why |
 | --- | --- |
-| None | `ocppcore` uses the standard library only. |
+| [ocpp16](https://github.com/evcorehq/ocpp16), [ocpp201](https://github.com/evcorehq/ocpp201), [ocpp21](https://github.com/evcorehq/ocpp21) | The rules of each OCPP version |
+| [ocpp16j](https://github.com/evcorehq/ocpp16j), [ocpp201j](https://github.com/evcorehq/ocpp201j), [ocpp21j](https://github.com/evcorehq/ocpp21j) | Parse and write OCPP-J messages |
+| [ocpp16messages](https://github.com/evcorehq/ocpp16messages), [ocpp16types](https://github.com/evcorehq/ocpp16types), [ocpp201messages](https://github.com/evcorehq/ocpp201messages), [ocpp21messages](https://github.com/evcorehq/ocpp21messages) | The OCPP messages |
+| [ocppsecurity](https://github.com/evcorehq/ocppsecurity) | Passwords, security profiles and certificates |
+
+All of them are pieces of the evcore engine, and none has a database.
 
 ## Documentation
 
@@ -129,6 +183,8 @@ modules:
   levels, what a change owes, and how to run each level.
 - [AGENTS.md](AGENTS.md): the commands and rules for people and coding
   agents who change this repository.
+- The README of each package: [engine](engine/README.md),
+  [registry](registry/README.md) and [storetest](storetest/README.md).
 
 ## Contributing
 

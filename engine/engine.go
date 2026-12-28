@@ -1,0 +1,417 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	decider16 "github.com/evcorehq/ocpp16/decider"
+	dispatch16 "github.com/evcorehq/ocpp16/dispatch"
+	decider201 "github.com/evcorehq/ocpp201/decider"
+	store201 "github.com/evcorehq/ocpp201/store"
+	decider21 "github.com/evcorehq/ocpp21/decider"
+	store21 "github.com/evcorehq/ocpp21/store"
+	"github.com/evcorehq/ocppcore"
+	"github.com/evcorehq/ocppcore/registry"
+)
+
+// The WebSocket subprotocols of the OCPP versions (OCPP-J section 3.1.2).
+const (
+	// OCPP16 is the subprotocol of OCPP 1.6.
+	OCPP16 = "ocpp1.6"
+	// OCPP201 is the subprotocol of OCPP 2.0.1.
+	OCPP201 = "ocpp2.0.1"
+	// OCPP21 is the subprotocol of OCPP 2.1.
+	OCPP21 = "ocpp2.1"
+)
+
+// Error formats of the package.
+const (
+	wrapEngine = "engine: %w"
+	wrapBoth   = "%w: %w"
+	wrapAction = "engine: %s: %w"
+)
+
+// The parts of a CALLERROR or CALLRESULTERROR that the CSMS sends (OCPP-J
+// section 4.2.3).
+const (
+	noDescription     = ""
+	noDetails         = "{}"
+	wrongSerialNumber = "The serialNumber is not the one of the certificate"
+	// unreadableID is the message ID of the CALLERROR for a CALL whose
+	// message ID cannot be read.
+	unreadableID = "-1"
+)
+
+// Config holds what an [Engine] needs. The Engine serves each version that
+// has a store.
+type Config struct {
+	// Stations keeps the password and the security profile of each station.
+	Stations registry.Store
+	// Store16 keeps what the Charge Points of OCPP 1.6 report.
+	Store16 dispatch16.Store
+	// Store201 keeps what the Charging Stations of OCPP 2.0.1 report.
+	Store201 store201.Store
+	// Store21 keeps what the Charging Stations of OCPP 2.1 report.
+	Store21 store21.Store
+	// Decider16 gives the business answers for OCPP 1.6. When it is nil,
+	// every business answer is the fallback of the spec. The same holds for
+	// Decider201 and Decider21.
+	Decider16 decider16.Decider
+	// Decider201 gives the business answers for OCPP 2.0.1.
+	Decider201 decider201.Decider
+	// Decider21 gives the business answers for OCPP 2.1.
+	Decider21 decider21.Decider
+}
+
+// Engine applies the rules of the OCPP versions to one message at a time. It
+// holds no state: that is in the stores of its [Config] and in the
+// [ocppcore.Session] that the caller passes. It is safe for concurrent use
+// when the stores and the Deciders are. Use [New], which costs little.
+type Engine struct {
+	versions map[string]version
+}
+
+// version is one OCPP version. Each method gets messages that its own read
+// returned.
+type version interface {
+	// allows reports whether the version allows the station identity.
+	allows(identity string) bool
+	// read parses a frame. It returns ErrIgnored or a *MalformedError for a
+	// frame that is no message.
+	read(frame []byte) (Message, error)
+	// unreadable returns the CALLERROR for a CALL whose message ID cannot be
+	// read, or nil when the version has none.
+	unreadable() ([]byte, error)
+	// answer handles a CALL of the station. The frame is nil when there is no
+	// answer.
+	answer(
+		ctx context.Context,
+		identity string,
+		call Message,
+		receivedAt time.Time,
+	) ([]byte, error)
+	// take handles a SEND of the station. It returns ErrDropped for one that
+	// the spec does not allow.
+	take(
+		ctx context.Context,
+		identity string,
+		send Message,
+		receivedAt time.Time,
+	) error
+	// sending checks a CALL of the CSMS and notes what it changes.
+	sending(ctx context.Context, identity string, call Message) error
+	// answered notes what the answer to a CALL of the CSMS changes.
+	answered(
+		ctx context.Context,
+		identity string,
+		call ocppcore.PendingCall,
+		answer Message,
+	) error
+	// refuse returns the CALLRESULTERROR for a CALLRESULT that breaks the
+	// spec, or nil.
+	refuse(action string, result Message) ([]byte, error)
+}
+
+// New returns an Engine with the given Config.
+func New(config Config) *Engine {
+	stations := changes{stations: config.Stations}
+	versions := make(map[string]version)
+
+	if config.Store16 != nil {
+		versions[OCPP16] = newVersion16(config, stations)
+	}
+
+	if config.Store201 != nil {
+		versions[OCPP201] = newVersion201(config, stations)
+	}
+
+	if config.Store21 != nil {
+		versions[OCPP21] = newVersion21(config, stations)
+	}
+
+	return &Engine{versions: versions}
+}
+
+// Subprotocols returns the WebSocket subprotocols of the versions that the
+// Engine serves, oldest version first.
+func (e *Engine) Subprotocols() []string {
+	return slices.Sorted(maps.Keys(e.versions))
+}
+
+// Allows reports whether the version of subprotocol allows identity as the
+// identity of a station (OCPP-J section 3.1.1). It is false for a version
+// that the Engine does not serve.
+func (e *Engine) Allows(subprotocol, identity string) bool {
+	served, ok := e.versions[subprotocol]
+
+	return ok && served.allows(identity)
+}
+
+// Read parses one text frame of a connection with the given subprotocol. The
+// frame can come from the station, or be a CALL of the CSMS for
+// [Engine.Send].
+//
+// It returns [ErrIgnored] for a frame that the spec tells to ignore, and a
+// [*MalformedError], with the frame that answers it, for one that is not a
+// valid OCPP-J message.
+func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
+	served, err := e.version(subprotocol)
+	if err != nil {
+		return Message{}, err
+	}
+
+	message, err := served.read(frame)
+	if err != nil {
+		return Message{}, err
+	}
+
+	if message.ID == "" {
+		return Message{}, refuseEmptyID(served, message)
+	}
+
+	return message, nil
+}
+
+// Receive handles one message that the station sent, received at receivedAt,
+// and returns what it changes:
+//
+//   - A CALL gets its CALLRESULT or CALLERROR, which goes in the outbox.
+//   - A CALLRESULT or CALLERROR ends the CALL of the CSMS that it answers. An
+//     answer to no CALL in flight, such as a late one, changes nothing
+//     (OCPP-J section 4.1.4).
+//   - A SEND of OCPP 2.1 goes to its handler, and gets no answer.
+//   - A CALLRESULTERROR of OCPP 2.1 gives a Step with the Fault
+//     [ErrResultRefused].
+//
+// Call [ocppcore.Session.Expire] first, so that an answer that came too late
+// ends no CALL. Do not call Receive for a CALL or SEND that
+// [ocppcore.SessionStore.Seen] knows: it was handled before.
+//
+// An error means that the station gets no answer. The caller saves nothing and
+// may try again.
+//
+// The stores of the versions save what the message says before the caller
+// saves the Session. So when that save fails, also with
+// [ocppcore.ErrConflict], the message is handled again, and a StartTransaction
+// of OCPP 1.6 then starts a second transaction. To keep this rare, let one
+// process at a time handle the messages of a station.
+func (e *Engine) Receive(
+	ctx context.Context,
+	session ocppcore.Session,
+	message Message,
+	receivedAt time.Time,
+) (Step, error) {
+	served, err := e.version(session.Subprotocol)
+	if err != nil {
+		return Step{}, err
+	}
+
+	switch message.Kind {
+	case KindCall:
+		return receiveCall(ctx, served, session, message, receivedAt)
+	case KindSend:
+		return receiveSend(ctx, served, session, message, receivedAt)
+	case KindCallResult, KindCallError:
+		return receiveAnswer(ctx, served, session, message)
+	case KindCallResultError:
+		return unchanged(session, fmt.Errorf(
+			"%w: message ID %q: %s %q", ErrResultRefused,
+			message.ID, message.ErrorCode, message.ErrorDescription,
+		)), nil
+	case noKind:
+		fallthrough
+	default:
+		return Step{}, ErrNotRead
+	}
+}
+
+// Send puts a CALL of the CSMS in the outbox of session, and returns the new
+// session. The CALL goes out at a later [ocppcore.Session.Flush], once no
+// other CALL of the CSMS is in flight.
+//
+// Before that, Send applies the rules that the spec gives to the CSMS. It
+// returns an error that wraps [ErrInvalidCall] for a CALL that the spec does
+// not allow, [ErrNotAccepted] for one that the station must not get yet, and
+// [registry.ErrUnknownStation] for a change of the credentials of a station
+// that is not in the registry. It also opens a change of the password or of
+// the security profile, so that the station can connect with the old value
+// and the new one until it answers.
+//
+// The change opens before the caller saves the Session: when the station got
+// the CALL and the registry did not know the new password, the station could
+// not connect again. So a change can stay open for a CALL that never went out,
+// because the save failed or [ocppcore.Session.Cancel] took it back. It harms
+// no station. To end it, call [registry.Station.Discard] with the message ID,
+// but only after the Session without the CALL is saved.
+//
+// Give each CALL a message ID that no other CALL to the station has, also not
+// one on an earlier connection. The registry tells the changes apart by it.
+func (e *Engine) Send(
+	ctx context.Context,
+	session ocppcore.Session,
+	call Message,
+) (ocppcore.Session, error) {
+	served, err := e.version(session.Subprotocol)
+	if err != nil {
+		return session, err
+	}
+
+	if call.Kind != KindCall {
+		return session, ErrNotCall
+	}
+
+	// A CALL that the session refuses must open no change.
+	queued, err := session.Enqueue(ocppcore.Outgoing{
+		Call: true, MessageId: call.ID, Action: call.Action,
+		Frame: string(call.Frame), Caller: call.Caller,
+	})
+	if err != nil {
+		return session, fmt.Errorf(wrapAction, call.Action, err)
+	}
+
+	err = served.sending(ctx, session.Identity, call)
+	if err != nil {
+		return session, fmt.Errorf(wrapAction, call.Action, err)
+	}
+
+	return queued, nil
+}
+
+// refuseEmptyID returns the error for a message with an empty message ID, which
+// tells no message from another. The station gets the same answer as for a
+// message ID that cannot be read.
+func refuseEmptyID(served version, message Message) error {
+	fault := &MalformedError{Err: ocppcore.ErrEmptyMessageId, Reply: nil}
+
+	if message.Kind == KindCall {
+		reply, err := served.unreadable()
+		fault.Err = errors.Join(fault.Err, err)
+		fault.Reply = reply
+	}
+
+	return fault
+}
+
+// version returns the version of subprotocol, or ErrUnknownVersion.
+//
+//nolint:ireturn // each version has its own type.
+func (e *Engine) version(subprotocol string) (version, error) {
+	served, ok := e.versions[subprotocol]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownVersion, subprotocol)
+	}
+
+	return served, nil
+}
+
+// receiveCall answers a CALL of the station.
+func receiveCall(
+	ctx context.Context,
+	served version,
+	session ocppcore.Session,
+	call Message,
+	receivedAt time.Time,
+) (Step, error) {
+	session, err := session.Receive(call.ID, call.Action, receivedAt)
+	if err != nil {
+		return Step{}, fmt.Errorf(wrapAction, call.Action, err)
+	}
+
+	frame, fault := served.answer(ctx, session.Identity, call, receivedAt)
+	if frame == nil {
+		return Step{}, fault
+	}
+
+	answer, err := served.read(frame)
+	if err != nil {
+		return Step{}, errors.Join(fault, err)
+	}
+
+	session, _, err = session.Answer(call.ID, string(frame))
+	if err != nil {
+		return Step{}, errors.Join(
+			fault, fmt.Errorf(wrapAction, call.Action, err),
+		)
+	}
+
+	step := unchanged(session, fault)
+	step.Answer = answer
+	step.Taken = []ocppcore.MessageKey{taken(session, call)}
+
+	return step, nil
+}
+
+// receiveSend takes a SEND of the station.
+func receiveSend(
+	ctx context.Context,
+	served version,
+	session ocppcore.Session,
+	send Message,
+	receivedAt time.Time,
+) (Step, error) {
+	err := served.take(ctx, session.Identity, send, receivedAt)
+	if err != nil && !errors.Is(err, ErrDropped) {
+		return Step{}, err
+	}
+
+	step := unchanged(session, err)
+	step.Taken = []ocppcore.MessageKey{taken(session, send)}
+
+	return step, nil
+}
+
+// receiveAnswer ends the CALL of the CSMS that answer belongs to.
+func receiveAnswer(
+	ctx context.Context,
+	served version,
+	session ocppcore.Session,
+	answer Message,
+) (Step, error) {
+	session, call, err := session.Resolve(answer.ID)
+	if errors.Is(err, ocppcore.ErrNoPendingCall) {
+		// No CALL waits for it: the frame is dropped (OCPP-J section 4.1.4).
+		return unchanged(session, nil), nil
+	}
+
+	if err != nil {
+		return Step{}, fmt.Errorf(wrapEngine, err)
+	}
+
+	err = served.answered(ctx, session.Identity, call, answer)
+	if err != nil {
+		return Step{}, fmt.Errorf(wrapAction, call.Action, err)
+	}
+
+	refusal, err := served.refuse(call.Action, answer)
+	step := unchanged(session, err)
+	step.Answered = call
+	step.Refusal = refusal
+
+	return step, nil
+}
+
+// unchanged returns the Step that only moves the session, with a fault.
+func unchanged(session ocppcore.Session, fault error) Step {
+	return Step{
+		Session: session, Fault: fault,
+		Answer: Message{}, Answered: ocppcore.PendingCall{},
+		Refusal: nil, Taken: nil,
+	}
+}
+
+// taken names a message that the station sent.
+func taken(
+	session ocppcore.Session,
+	message Message,
+) ocppcore.MessageKey {
+	return ocppcore.MessageKey{
+		Identity:     session.Identity,
+		ConnectionId: session.ConnectionId,
+		Sender:       ocppcore.StationToCSMS,
+		MessageId:    message.ID,
+	}
+}

@@ -216,18 +216,12 @@ CI runs the same commands. Run `make check` before pushing.
 ## This repository
 
 - Category: primitive library. Coverage floor: 90%.
-- Levels: unit only. The package imports only the standard library and has
-  no I/O: `Session` is a value and `MemoryStore` keeps everything in memory.
-  No functional, integration or end-to-end tests here.
-- Fuzz targets: none. The package parses no station input: the caller hands
-  it message IDs and Actions that the OCPP-J libraries already parsed.
-- Benchmarks: none. No path of the package is on the section 7.3 list.
-- Race tests (`memory_store_test.go`): `TestMemoryStoreConcurrent` runs
-  every method of one `MemoryStore` from many goroutines, and
-  `TestMemoryStoreConcurrentDuplicate` saves one message key from many
-  goroutines at once: exactly one `Save` wins, the others return
-  `ErrDuplicateMessageId`.
-- Owed elsewhere: the concurrent-writer integration tests of the
-  `SessionStore` invariants (one session per station, newest connection
-  wins, a message key taken once) belong to the PostgreSQL adapter in the
-  engine, which starts the obligations registry.
+- Levels: unit and functional. No package has a database or a network, so there
+  are no integration or end-to-end tests here. The functional tests of `engine`
+  run every version with stores in memory.
+- Store checks: package `storetest` holds the rules of each store port, also
+  with many goroutines at once: one `Save` wins, a message key is taken once,
+  and no `Update` of a station is lost. The in-memory stores pass them here. A
+  store with a database runs them in its integration tests.
+- Fuzz targets: `FuzzEngine` sends any frame to the engine of each version.
+- Benchmarks: none. No path of the packages is on the section 7.3 list.

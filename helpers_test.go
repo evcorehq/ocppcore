@@ -20,8 +20,10 @@ const (
 	messageIdB      = "19223202"
 	messageIdC      = "19223203"
 	actionReset     = "Reset"
-	actionBoot      = "BootNotification"
-	subprotocol     = "ocpp1.6"
+	// caller waits for the answers to the CALLs of the CSMS.
+	caller      = "caller-1"
+	actionBoot  = "BootNotification"
+	subprotocol = "ocpp1.6"
 
 	// specCall and specResult are the example frames of OCPP-J 1.6
 	// sections 4.2.1 and 4.2.2. The package keeps frames as text and never
@@ -65,17 +67,8 @@ func newSession() ocppcore.Session {
 		ToStation:    ocppcore.PendingCall{},
 		FromStation:  nil,
 		Outbox:       nil,
+		Revision:     none,
 	}
-}
-
-// newerSession returns the session of a second connection of the same
-// station, accepted one minute after the first.
-func newerSession() ocppcore.Session {
-	session := newSession()
-	session.ConnectionId = connectionTwo
-	session.ConnectedAt = start().Add(time.Minute)
-
-	return session
 }
 
 // receive returns a new session with the station's CALL pending.
@@ -95,6 +88,14 @@ func receive(
 	return next
 }
 
+// resetCall returns a CALL of the CSMS.
+func resetCall(messageId string) ocppcore.Outgoing {
+	return ocppcore.Outgoing{
+		Call: false, MessageId: messageId, Action: actionReset,
+		Frame: specCall, Caller: caller,
+	}
+}
+
 // enqueue returns a new session with a CALL of the CSMS in the outbox.
 func enqueue(
 	t *testing.T,
@@ -103,7 +104,7 @@ func enqueue(
 ) ocppcore.Session {
 	t.Helper()
 
-	next, err := session.Enqueue(messageId, actionReset, specCall)
+	next, err := session.Enqueue(resetCall(messageId))
 	if err != nil {
 		t.Fatalf("Enqueue(%q) error = %v", messageId, err)
 	}

@@ -21,21 +21,19 @@ func ExampleSession_Flush() {
 		return
 	}
 
-	session := ocppcore.Session{
-		Identity:     "CS001",
-		ConnectionId: "conn-1",
-		Subprotocol:  "ocpp1.6",
-		ConnectedAt:  now,
-		Timeout:      ocppcore.ResponseTimeout,
-		ToStation:    ocppcore.PendingCall{},
-		FromStation:  nil,
-		Outbox:       nil,
-	}
+	var session ocppcore.Session
+
+	session.Identity = "CS001"
+	session.ConnectionId = "conn-1"
+	session.Subprotocol = "ocpp1.6"
 
 	// The frames come from the OCPP-J library of the version. The package
 	// never reads them.
 	session, err = session.Enqueue(
-		"19223201", "Reset", `[2,"19223201","Reset",{"type":"Soft"}]`,
+		ocppcore.Outgoing{
+			MessageId: "19223201", Action: "Reset",
+			Frame: `[2,"19223201","Reset",{"type":"Soft"}]`,
+		},
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -44,7 +42,10 @@ func ExampleSession_Flush() {
 	}
 
 	session, err = session.Enqueue(
-		"19223202", "Reset", `[2,"19223202","Reset",{"type":"Hard"}]`,
+		ocppcore.Outgoing{
+			MessageId: "19223202", Action: "Reset",
+			Frame: `[2,"19223202","Reset",{"type":"Hard"}]`,
+		},
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -101,7 +102,10 @@ func ExampleSession_Answer() {
 	}
 
 	session, err = session.Enqueue(
-		"csms-1", "ClearCache", `[2,"csms-1","ClearCache",{}]`,
+		ocppcore.Outgoing{
+			MessageId: "csms-1", Action: "ClearCache",
+			Frame: `[2,"csms-1","ClearCache",{}]`,
+		},
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -164,7 +168,10 @@ func ExampleSession_Written() {
 // the station never sees it.
 func ExampleSession_Cancel() {
 	session, err := ocppcore.Session{}.Enqueue(
-		"19223201", "Reset", `[2,"19223201","Reset",{"type":"Soft"}]`,
+		ocppcore.Outgoing{
+			MessageId: "19223201", Action: "Reset",
+			Frame: `[2,"19223201","Reset",{"type":"Soft"}]`,
+		},
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -193,7 +200,10 @@ func ExampleSession_Expire() {
 	}
 
 	session, err := ocppcore.Session{}.Enqueue(
-		"19223201", "Reset", `[2,"19223201","Reset",{"type":"Soft"}]`,
+		ocppcore.Outgoing{
+			MessageId: "19223201", Action: "Reset",
+			Frame: `[2,"19223201","Reset",{"type":"Soft"}]`,
+		},
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -216,88 +226,81 @@ func ExampleSession_Expire() {
 	// in flight: false
 }
 
-// A station connects again. The newest connection wins: the core saves the
-// new session, closes the old connection and reports the CALLs of the old
-// one as failed. A late message of the old connection is dropped.
-func ExampleSession_CheckConnection() {
-	ctx := context.Background()
-
-	first, err := time.Parse(time.RFC3339, "2026-12-20T12:00:00Z")
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	var store ocppcore.MemoryStore
-
-	older, err := connect("CS001", "conn-1", first).Enqueue(
-		"19223201", "Reset", `[2,"19223201","Reset",{"type":"Soft"}]`,
+// Two processes load the same session. The second save finds that the session
+// changed, so that process loads it again and repeats its work.
+func ExampleSessionStore() {
+	var (
+		store   ocppcore.MemoryStore
+		session ocppcore.Session
 	)
+
+	ctx := context.Background()
+	session.Identity = "CS001"
+	session.ConnectionId = "conn-1"
+
+	first, err := store.Save(ctx, session)
 	if err != nil {
 		fmt.Println(err)
 
 		return
 	}
 
-	older, _ = older.Flush(first)
-
-	err = store.Save(ctx, older)
+	second, err := store.Load(ctx, "cs001") // the case does not matter
 	if err != nil {
 		fmt.Println(err)
 
 		return
 	}
 
-	// The same station connects again; the identity ignores case.
-	newer := connect("cs001", "conn-2", first.Add(time.Minute))
+	_, err = store.Save(ctx, first)
+	fmt.Println("first:", err)
 
-	replaced, err := store.Load(ctx, newer.Identity)
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	err = store.Save(ctx, newer)
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	fmt.Println("close:", replaced.ConnectionId)
-
-	for _, call := range replaced.Unanswered() {
-		fmt.Println("failed:", call.MessageId, call.Action)
-	}
-
-	// A frame of the old connection arrives late.
-	current, err := store.Load(ctx, "CS001")
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	err = current.CheckConnection("conn-1")
-	fmt.Println(errors.Is(err, ocppcore.ErrStaleConnection))
+	_, err = store.Save(ctx, second)
+	fmt.Println("second must load again:", errors.Is(err, ocppcore.ErrConflict))
 	// Output:
-	// close: conn-1
-	// failed: 19223201 Reset
-	// true
+	// first: <nil>
+	// second must load again: true
 }
 
-// connect returns the empty session of a new connection, accepted at now.
-func connect(identity, connectionId string, now time.Time) ocppcore.Session {
-	return ocppcore.Session{
-		Identity:     identity,
-		ConnectionId: connectionId,
-		Subprotocol:  "ocpp1.6",
-		ConnectedAt:  now,
-		Timeout:      ocppcore.ResponseTimeout,
-		ToStation:    ocppcore.PendingCall{},
-		FromStation:  nil,
-		Outbox:       nil,
+// The link delivers a CALL twice. The store knows the message ID from the
+// first save, so the caller does not apply the CALL again.
+func ExampleMemoryStore_Seen() {
+	var (
+		store   ocppcore.MemoryStore
+		session ocppcore.Session
+	)
+
+	ctx := context.Background()
+	session.Identity = "CS001"
+	session.ConnectionId = "conn-1"
+
+	key := ocppcore.MessageKey{
+		Identity: "CS001", ConnectionId: "conn-1",
+		Sender: ocppcore.StationToCSMS, MessageId: "19223201",
 	}
+
+	for range 2 {
+		seen, err := store.Seen(ctx, key)
+		if err != nil {
+			fmt.Println(err)
+
+			return
+		}
+
+		fmt.Println("seen:", seen)
+
+		if seen {
+			continue
+		}
+
+		session, err = store.Save(ctx, session, key)
+		if err != nil {
+			fmt.Println(err)
+
+			return
+		}
+	}
+	// Output:
+	// seen: false
+	// seen: true
 }
