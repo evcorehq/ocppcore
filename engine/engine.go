@@ -164,7 +164,8 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 		return Message{}, err
 	}
 
-	message, err := served.read(frame)
+	// The Message keeps the frame, and the caller may use its buffer again.
+	message, err := served.read(slices.Clone(frame))
 	if err != nil {
 		return Message{}, err
 	}

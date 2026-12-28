@@ -184,14 +184,16 @@ func (s Station) SetCertificateSubject(
 }
 
 // ProposeKey opens a change of the password, sent in the CALL messageID. A
-// change with the same message ID is the same CALL, so the new one replaces it.
+// change with the same message ID is the same CALL, so the new one takes its
+// place.
 func (s Station) ProposeKey(
 	messageID string,
 	key ocppsecurity.KeyHash,
 ) Station {
-	s.KeyChanges = appendChange(
-		withoutKeyChange(s.KeyChanges, messageID),
+	s.KeyChanges = putChange(
+		s.KeyChanges,
 		KeyChange{MessageID: messageID, Key: key},
+		func(change KeyChange) bool { return change.MessageID == messageID },
 	)
 
 	return s
@@ -199,14 +201,25 @@ func (s Station) ProposeKey(
 
 // ProposeProfile opens a change of the security profile, sent in the CALL
 // messageID. A change with the same message ID is the same CALL, so the new one
-// replaces it.
+// takes its place.
+//
+// It opens no change to the profile that the station has, or to a lower one: a
+// station never goes back to a lower profile (A05.FR.09), so the registry must
+// not let it connect with one.
 func (s Station) ProposeProfile(
 	messageID string,
 	profile ocppsecurity.Profile,
 ) Station {
-	s.ProfileChanges = appendChange(
-		withoutProfileChange(s.ProfileChanges, messageID),
+	if profile <= s.SecurityProfile {
+		return s
+	}
+
+	s.ProfileChanges = putChange(
+		s.ProfileChanges,
 		ProfileChange{MessageID: messageID, Profile: profile},
+		func(change ProfileChange) bool {
+			return change.MessageID == messageID
+		},
 	)
 
 	return s
@@ -324,10 +337,20 @@ func (s Station) clone() Station {
 	return s
 }
 
-// appendChange returns a new list with change at the end, without the oldest
-// changes over maxChanges.
-func appendChange[C any](changes []C, change C) []C {
-	longer := append(slices.Clone(changes), change)
+// putChange returns a new list with change in the place of the same one, so
+// that the order stays the one of the CALLs. Without the same one, change goes
+// at the end, and the oldest changes over maxChanges go.
+func putChange[C any](changes []C, change C, same func(C) bool) []C {
+	changes = slices.Clone(changes)
 
-	return longer[max(len(longer)-maxChanges, first):]
+	index := slices.IndexFunc(changes, same)
+	if index >= first {
+		changes[index] = change
+
+		return changes
+	}
+
+	changes = append(changes, change)
+
+	return changes[max(len(changes)-maxChanges, first):]
 }

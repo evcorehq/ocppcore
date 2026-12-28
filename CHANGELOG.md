@@ -8,6 +8,19 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- `registry`: a CALL with a lower security profile no longer opens a change. A
+  CSMS that sent `SecurityProfile` 0 to a station of OCPP 1.6 let anyone connect
+  as that station, without a password, until the station answered.
+- `registry`: a CALL that opens its change again keeps its place among the open
+  changes. It went to the end, and the answer to it then ended the change after
+  it.
+- `engine`: a CALL of OCPP 2.1 with a new password and security profile 3 leaves
+  no open change of the password when `Send` refuses the profile.
+- `engine`: `Read` copies the frame, so the caller can use its buffer again.
+- `storetest`: a store may give back an empty list in place of a nil one.
+
 ## [v0.2.0] - 2026-12-28
 
 ### ⚠ BREAKING CHANGES
