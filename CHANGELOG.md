@@ -8,6 +8,29 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### ⚠ BREAKING CHANGES
+
+- `Config.Decider21` needs the new method `GetCertificateChainStatus` of ocpp21
+  (OCPP 2.1, use case M07).
+
+### Features
+
+- A station of OCPP 2.1 gets an answer to GetCertificateChainStatus. It got
+  CALLERROR NotSupported.
+
+### Bug Fixes
+
+- A StopTransaction of OCPP 1.6 with a transaction id that the store does not
+  have, such as -1 (errata v4.0, item 3.18), saves a `transaction.Stopped`
+  event.
+- A start by button gets status Accepted when the Decider gives no answer
+  (OCPP 2.0.1 and 2.1, C02.FR.02).
+
+### Build System
+
+- On macOS too, `make test-coverage` fails when a test fails, and
+  `make test-bench` when a benchmark fails.
+
 ## [v0.3.0] - 2026-12-29
 
 ### ⚠ BREAKING CHANGES
