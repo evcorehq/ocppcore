@@ -104,8 +104,8 @@ var (
 	// spec, for example a password that is too short. It is not sent.
 	ErrInvalidCall = errors.New("engine: the spec does not allow the CALL")
 	// ErrNotAccepted reports a CALL that the CSMS may not send, because it
-	// has not accepted the station (OCPP 2.0.1 and 2.1, B02.FR.05 and
-	// B03.FR.03).
+	// has not accepted the station (OCPP 1.6, section 4.2; OCPP 2.0.1 and
+	// 2.1, B02.FR.05 and B03.FR.03).
 	ErrNotAccepted = errors.New("engine: the station is not accepted")
 	// ErrResultRefused reports a CALLRESULTERROR: the station could not
 	// process a CALLRESULT of the CSMS (OCPP 2.1 Part 4, section 4.2.3). It

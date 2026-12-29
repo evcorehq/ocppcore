@@ -89,6 +89,14 @@ func message16(parsed ocpp16j.Message, frame []byte) Message {
 	return message
 }
 
+// dispatcher returns the Dispatcher for a message received at receivedAt.
+func (v version16) dispatcher(receivedAt time.Time) *dispatch.Dispatcher {
+	return dispatch.New(dispatch.Config{
+		Store: v.store, Decider: v.decider,
+		Now: func() time.Time { return receivedAt },
+	})
+}
+
 // answer implements version.
 func (v version16) answer(
 	ctx context.Context,
@@ -101,11 +109,7 @@ func (v version16) answer(
 		return nil, ErrNotRead
 	}
 
-	dispatcher := dispatch.New(dispatch.Config{
-		Store: v.store, Decider: v.decider,
-		Now: func() time.Time { return receivedAt },
-	})
-	answer, fault := dispatcher.HandleCall(
+	answer, fault := v.dispatcher(receivedAt).HandleCall(
 		ctx, chargepoint.Identity(identity), request,
 	)
 	reply, err := encode16(answer)
@@ -131,14 +135,21 @@ func (v version16) sending(
 		return ErrNotRead
 	}
 
-	err := credentials.Sending(credentials16(v))(
-		ctx, chargepoint.Identity(identity), request,
-	)
-	if errors.Is(err, credentials.ErrInvalidValue) {
-		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	chargePoint := chargepoint.Identity(identity)
+
+	err := v.dispatcher(time.Time{}).Sending(ctx, chargePoint, request)
+	if err == nil {
+		err = credentials.Sending(credentials16(v))(ctx, chargePoint, request)
 	}
 
-	return err
+	switch {
+	case errors.Is(err, dispatch.ErrNotAccepted):
+		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
+	case errors.Is(err, credentials.ErrInvalidValue):
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	default:
+		return err
+	}
 }
 
 // answered implements version.
