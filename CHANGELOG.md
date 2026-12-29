@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-29
+
 ### ⚠ BREAKING CHANGES
 
 - `Config.Decider21` needs the new method `GetCertificateChainStatus` of ocpp21
