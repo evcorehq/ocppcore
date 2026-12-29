@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-29
+
 ### ⚠ BREAKING CHANGES
 
 - `Engine.Send` refuses a ClearChargingProfileRequest of OCPP 2.0.1 or 2.1 that
