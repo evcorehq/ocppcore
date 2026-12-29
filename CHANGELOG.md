@@ -8,6 +8,12 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### ⚠ BREAKING CHANGES
+
+- `Engine.Send` refuses a ClearChargingProfileRequest of OCPP 2.0.1 or 2.1 that
+  breaks a rule of the CSMS, with `engine.ErrInvalidCall` (Part 2, K10.FR.02; in
+  OCPP 2.1 also K10.FR.06). The rules are in ocpp201 and ocpp21.
+
 ### Build System
 
 - `scripts/release.sh` stops when the Full tests workflow did not pass for the

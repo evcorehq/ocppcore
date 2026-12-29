@@ -662,6 +662,25 @@ func TestEngine_Send_refuses(t *testing.T) {
 	})
 }
 
+// The CSMS of OCPP 2.0.1 and 2.1 must say which profiles to clear (K10.FR.02).
+// In OCPP 1.6 an empty request clears them all (section 5.5, errata v4.0).
+func TestEngine_Send_clearChargingProfile(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		rig.receive(t, version.boot)
+
+		err := rig.send(t, `[2,"19223202","ClearChargingProfile",{}]`)
+		if version.name == engine.OCPP16 {
+			ok(t, err)
+		} else {
+			wantError(t, err, engine.ErrInvalidCall)
+		}
+	})
+}
+
 // Who waits for an answer is known when the answer comes.
 func TestEngine_Send_keepsCaller(t *testing.T) {
 	t.Parallel()
