@@ -164,7 +164,8 @@ func (v version201) sending(
 	switch {
 	case errors.Is(err, dispatch.ErrNotAccepted):
 		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
-	case errors.Is(err, credentials.ErrInvalidValue):
+	case errors.Is(err, dispatch.ErrInvalidCall),
+		errors.Is(err, credentials.ErrInvalidValue):
 		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
 	default:
 		return err
