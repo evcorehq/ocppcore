@@ -713,25 +713,26 @@ func TestEngine_Send_keepsCaller(t *testing.T) {
 }
 
 // The CSMS may not send every CALL to a station that it has not accepted
-// (OCPP 2.0.1 and 2.1, B02.FR.05).
+// (OCPP 1.6, section 4.2; OCPP 2.0.1 and 2.1, B02.FR.05).
 func TestEngine_Send_notAccepted(t *testing.T) {
 	t.Parallel()
 
 	for _, version := range protocols() {
-		if version.name == engine.OCPP16 {
-			continue
-		}
-
 		rig := newRig(t, version.name)
 		config := memoryConfig(rig.stations)
+		config.Decider16 = nil
 		config.Decider201, config.Decider21 = nil, nil
 		rig.engine = engine.New(config)
 
 		// Without a Decider the status is Pending.
 		rig.receive(t, version.boot)
 
-		wantError(t, rig.send(t, `[2,"1","RequestStopTransaction",`+
-			`{"transactionId":"T1"}]`), engine.ErrNotAccepted)
+		stop := `[2,"1","RequestStopTransaction",{"transactionId":"T1"}]`
+		if version.name == engine.OCPP16 {
+			stop = `[2,"1","RemoteStopTransaction",{"transactionId":1}]`
+		}
+
+		wantError(t, rig.send(t, stop), engine.ErrNotAccepted)
 	}
 }
 

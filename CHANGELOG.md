@@ -8,6 +8,24 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### ⚠ BREAKING CHANGES
+
+- `Engine.Send` checks the registration status of a station of OCPP 1.6 too
+  (section 4.2). It returns `ErrNotAccepted` for every CALL in status Rejected,
+  and for RemoteStartTransaction and RemoteStopTransaction in status Pending.
+- `Engine.Send` returns `ErrInvalidCall` for each CALL of OCPP 2.0.1 and 2.1 that
+  breaks a rule of the use cases in Part 2, for example a TxProfile without a
+  transactionId (K01.FR.03).
+- An answer of the Decider that breaks a rule of the spec counts as no answer.
+
+### Bug Fixes
+
+- `Step.Fault` has the error of a Decider that gave no answer, also when the
+  station gets the fallback of the spec.
+- An older StatusNotification of OCPP 1.6 gives an event too.
+- A Pending station of OCPP 2.1 may send the SignCertificateRequest that the CSMS
+  asked for with the trigger `SignV2G20Certificate`.
+
 ### Build System
 
 - `make test-fuzz` fails when a package does not compile. Before, it left out the
