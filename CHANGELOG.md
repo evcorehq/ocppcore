@@ -24,7 +24,8 @@ with the section names of Conventional Changelog. The project follows
   have, such as -1 (errata v4.0, item 3.18), saves a `transaction.Stopped`
   event.
 - A start by button gets status Accepted when the Decider gives no answer
-  (OCPP 2.0.1 and 2.1, C02.FR.02).
+  (OCPP 2.0.1 and 2.1, C02.FR.02). The other fields of an answer without
+  `idTokenInfo`, such as `transactionLimit`, still go to the Charging Station.
 
 ### Build System
 
