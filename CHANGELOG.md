@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.5.0] - 2026-12-29
+
 ### ⚠ BREAKING CHANGES
 
 - `Engine.Send` checks the registration status of a station of OCPP 1.6 too
