@@ -240,8 +240,16 @@ func (v version21) answered(
 		return err
 	}
 
-	return credentials.Answered(credentials21(v))(
+	err = credentials.Answered(credentials21(v))(
 		ctx, station, ocpp21j.Action(call.Action), call.MessageId, message,
+	)
+	if err != nil {
+		return err
+	}
+
+	//nolint:wrapcheck // the Dispatcher names its faults.
+	return v.dispatcher(time.Time{}).Answered(
+		ctx, station, ocpp21j.Action(call.Action), message,
 	)
 }
 

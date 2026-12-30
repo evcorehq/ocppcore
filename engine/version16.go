@@ -190,9 +190,18 @@ func (v version16) answered(
 		return ErrNotRead
 	}
 
-	return credentials.Answered(credentials16(v))(
+	err := credentials.Answered(credentials16(v))(
 		ctx, chargepoint.Identity(identity), ocpp16j.Action(call.Action),
 		call.MessageId, message,
+	)
+	if err != nil {
+		return err
+	}
+
+	//nolint:wrapcheck // the Dispatcher names its faults.
+	return v.dispatcher(time.Time{}).Answered(
+		ctx, chargepoint.Identity(identity),
+		ocpp16j.Action(call.Action), message,
 	)
 }
 

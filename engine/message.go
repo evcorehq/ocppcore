@@ -87,7 +87,8 @@ type Step struct {
 	Taken []ocppcore.MessageKey
 	// Dropped holds the queued CALLs of the CSMS that the station may no longer
 	// get, because the CSMS answered its BootNotification with another status.
-	// Session no longer has them. The caller tells whoever waits for each.
+	// Session no longer has them. The caller saves Session, calls
+	// [Engine.Discard] for each, and tells whoever waits for it.
 	Dropped []DroppedCall
 	// Session is the session after the message.
 	Session ocppcore.Session
