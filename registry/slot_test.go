@@ -14,6 +14,7 @@ const (
 	firstSlot  = "1"
 	secondSlot = "2"
 	oneChange  = 1
+	nextText   = "34343434343434343434343434343434"
 )
 
 // twoSlots returns a station with a password of its own and one for each of
@@ -58,7 +59,7 @@ func TestStation_ReplaceNetworkKey(t *testing.T) {
 
 	own, one := newPassword(t, oldText), newPassword(t, newText)
 	two := newPassword(t, otherText)
-	next := newPassword(t, "34343434343434343434343434343434")
+	next := newPassword(t, nextText)
 	station := twoSlots(t, own, one, two).
 		ProposeKey(thirdChange, firstSlot, next.hash)
 
@@ -95,7 +96,7 @@ func TestStation_AcceptClearsActiveNetworkKey(t *testing.T) {
 
 	own, one := newPassword(t, oldText), newPassword(t, newText)
 	two := newPassword(t, otherText)
-	next := newPassword(t, "34343434343434343434343434343434")
+	next := newPassword(t, nextText)
 	station := twoSlots(t, own, one, two).
 		ProposeKey(thirdChange, "", next.hash).
 		Accept(thirdChange)
@@ -104,6 +105,23 @@ func TestStation_AcceptClearsActiveNetworkKey(t *testing.T) {
 	refuse(t, station, plain(own.header))
 	admit(t, station, plain(one.header))
 	admit(t, station, plain(next.header))
+}
+
+// The station clears the password of the network profile that it used when it
+// got the CALL, also when it uses another one by now.
+func TestStation_AcceptAfterOtherSlot(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange = "change-3"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+	next := newPassword(t, nextText)
+	station := twoSlots(t, own, one, two).ProposeKey(thirdChange, "", next.hash)
+	station = admit(t, station, plain(one.header)).Accept(thirdChange)
+
+	refuse(t, station, plain(two.header))
+	admit(t, station, plain(one.header))
 }
 
 // One CALL can carry a password for several slots, and the station answers
