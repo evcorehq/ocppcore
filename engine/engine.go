@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -38,8 +39,10 @@ const (
 // The parts of a CALLERROR or CALLRESULTERROR that the CSMS sends (OCPP-J
 // section 4.2.3).
 const (
-	noDescription     = ""
-	noDetails         = "{}"
+	noDescription = ""
+	noDetails     = "{}"
+	// currentTime is the field of a response with the time of the CSMS.
+	currentTime       = "currentTime"
 	wrongSerialNumber = "The serialNumber is not the one of the certificate"
 	// unreadableID is the message ID of the CALLERROR for a CALL whose
 	// message ID cannot be read.
@@ -112,9 +115,6 @@ type version interface {
 		send Message,
 		receivedAt time.Time,
 	) error
-	// retries reports whether a station may send a CALL again with the same
-	// message ID.
-	retries() bool
 	// allowed checks whether the station may get a CALL of the CSMS now.
 	allowed(ctx context.Context, identity string, call Message) error
 	// opens notes what a CALL of the CSMS changes.
@@ -129,6 +129,16 @@ type version interface {
 	// refuse returns the CALLRESULTERROR for a CALLRESULT that breaks the
 	// spec, or nil.
 	refuse(action string, result Message) ([]byte, error)
+}
+
+// repeater is a version in which a station may send a CALL again with the same
+// message ID: "The message ID for a retried message (e.g. when no response was
+// received within timeout) MAY be identical to the message ID of the original
+// message" (OCPP 2.0.1 and 2.1 Part 4, section 4.1.4).
+type repeater interface {
+	version
+	// result returns the frame of the CALLRESULT for a CALL of the station.
+	result(messageID string, payload json.RawMessage) ([]byte, error)
 }
 
 // New returns an Engine with the given Config.
@@ -251,6 +261,8 @@ func (e *Engine) Receive(
 // A station of OCPP 2.0.1 or 2.1 that got no answer in time may send its CALL
 // again with the same message ID (Part 4, section 4.1.4). Repeat puts the
 // answer that the CSMS gave in the outbox again, as long as the session has it.
+// The currentTime in it is the time of the repeat: a station sets its clock by
+// it (use case G02).
 // A station of OCPP 1.6 needs a new message ID for each CALL (OCPP-J 1.6
 // section 4.1.4), so there the repeat comes from the link and gets no second
 // answer.
@@ -263,11 +275,75 @@ func (e *Engine) Repeat(
 		return session, err
 	}
 
-	if message.Kind != KindCall || !served.retries() {
+	repeats, ok := served.(repeater)
+	if !ok || message.Kind != KindCall {
 		return session, nil
 	}
 
-	return session.Repeat(message.ID), nil
+	return withCurrentTime(repeats, session.Repeat(message.ID), message.ID)
+}
+
+// withCurrentTime puts the current time in the answer to the CALL messageID
+// that waits in the outbox: "This contains the CSMS's current time"
+// (BootNotificationResponse), and "The HeartbeatResponse message SHALL contain
+// the current time of the CSMS" (G02.FR.03). An answer without a currentTime
+// stays as it is.
+func withCurrentTime(
+	served repeater,
+	session ocppcore.Session,
+	messageID string,
+) (ocppcore.Session, error) {
+	session.Outbox = slices.Clone(session.Outbox)
+
+	for index, out := range session.Outbox {
+		if out.Call || out.MessageId != messageID {
+			continue
+		}
+
+		frame, err := refreshed(served, out.Frame)
+		if err != nil {
+			return session, fmt.Errorf("engine: repeat the answer: %w", err)
+		}
+
+		session.Outbox[index].Frame = frame
+	}
+
+	return session, nil
+}
+
+// refreshed returns the frame of an answer with the current time.
+func refreshed(served repeater, frame string) (string, error) {
+	answer, err := served.read([]byte(frame))
+	if err != nil || answer.Kind != KindCallResult {
+		return frame, err
+	}
+
+	var fields map[string]json.RawMessage
+
+	err = json.Unmarshal(answer.Payload, &fields)
+	if err != nil {
+		return "", fmt.Errorf(wrapEngine, err)
+	}
+
+	if _, ok := fields[currentTime]; !ok {
+		return frame, nil
+	}
+
+	fields[currentTime], err = json.Marshal(
+		time.Now().UTC().Truncate(time.Millisecond),
+	)
+	if err != nil {
+		return "", fmt.Errorf(wrapEngine, err)
+	}
+
+	payload, err := json.Marshal(fields)
+	if err != nil {
+		return "", fmt.Errorf(wrapEngine, err)
+	}
+
+	text, err := served.result(answer.ID, payload)
+
+	return string(text), err
 }
 
 // Send puts a CALL of the CSMS in the outbox of session, and returns the new
@@ -389,7 +465,8 @@ func receiveCall(
 	step := unchanged(session, fault)
 	step.Answer = answer
 
-	if !served.retries() || answer.ErrorCode != internalError {
+	_, repeats := served.(repeater)
+	if !repeats || answer.ErrorCode != internalError {
 		step.Taken = []ocppcore.MessageKey{taken(session, call)}
 	}
 

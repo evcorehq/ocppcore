@@ -11,6 +11,7 @@ import (
 	"github.com/evcorehq/ocpp16/credentials"
 	"github.com/evcorehq/ocpp16/decider"
 	"github.com/evcorehq/ocpp16/dispatch"
+	"github.com/evcorehq/ocpp16/outbound"
 	"github.com/evcorehq/ocpp16j"
 	"github.com/evcorehq/ocppcore"
 	"github.com/evcorehq/ocppsecurity"
@@ -125,12 +126,6 @@ func (version16) take(
 	return ErrNotRead
 }
 
-// retries implements version. In OCPP 1.6 a new CALL needs a new message ID
-// (OCPP-J 1.6 section 4.1.4).
-func (version16) retries() bool {
-	return false
-}
-
 // allowed implements version.
 func (v version16) allowed(
 	ctx context.Context,
@@ -142,7 +137,12 @@ func (v version16) allowed(
 		return ErrNotRead
 	}
 
-	err := v.dispatcher(time.Time{}).Sending(
+	err := outbound.CheckCall(request)
+	if err != nil {
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	}
+
+	err = v.dispatcher(time.Time{}).Sending(
 		ctx, chargepoint.Identity(identity), request,
 	)
 

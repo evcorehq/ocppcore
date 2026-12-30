@@ -45,7 +45,8 @@ type Station struct {
 	// (OCPP 2.1, B09.FR.16 and B09.FR.18).
 	NetworkKeys []NetworkKey
 	// ActiveSlot is the slot of the password that the station connected with
-	// last. Empty: it used Key, or no password.
+	// last. Empty: it used Key, no password, or a password that more than one
+	// slot has.
 	ActiveSlot string
 	// KeyChanges holds the changes of the password that were sent to the
 	// station and are still open, oldest first.
@@ -71,7 +72,8 @@ type NetworkKey struct {
 	Key ocppsecurity.KeyHash
 }
 
-// KeyChange is a new password on its way to the station.
+// KeyChange is a new password on its way to the station, or the end of the
+// password of a network profile.
 type KeyChange struct {
 	// MessageID is the message ID of the CALL that carries the password.
 	MessageID string
@@ -82,7 +84,8 @@ type KeyChange struct {
 	// station clears the password of that network profile when it takes a
 	// password for the whole station (OCPP 2.1, B09.FR.27).
 	ActiveSlot string
-	// Key is the hash of the new password.
+	// Key is the hash of the new password. The zero hash means that the
+	// network profile has no password any more.
 	Key ocppsecurity.KeyHash
 }
 
@@ -236,10 +239,19 @@ func (s Station) SetCertificateSubject(
 // names the network profile that gets the password. It is empty for the
 // password of the whole station. A change with the same message ID and slot is
 // the same one, so the new one takes its place.
+//
+// The zero hash takes the password of the slot away: the station uses the one
+// of the whole station there from now on (OCPP 2.1, B09.FR.16). The change ends
+// when the station connects with that one. ProposeKey opens no such change for
+// a slot without a password.
 func (s Station) ProposeKey(
 	messageID, slot string,
 	key ocppsecurity.KeyHash,
 ) Station {
+	if key == noKey && !s.hasSlotKey(slot) {
+		return s
+	}
+
 	s.KeyChanges = putChange(s.KeyChanges, KeyChange{
 		MessageID: messageID, Slot: slot, ActiveSlot: s.ActiveSlot, Key: key,
 	})
@@ -352,34 +364,58 @@ func (s Station) applyKey(index int) Station {
 		s.KeyChanges[index+next:],
 	)
 
-	if applied.Slot == "" {
+	switch {
+	case applied.Slot == "":
 		s.Key = applied.Key
-
-		return s
+	case applied.Key != noKey:
+		s.NetworkKeys = append(
+			s.NetworkKeys, NetworkKey{Slot: applied.Slot, Key: applied.Key},
+		)
+	default:
 	}
-
-	s.NetworkKeys = append(
-		s.NetworkKeys, NetworkKey{Slot: applied.Slot, Key: applied.Key},
-	)
 
 	return s
 }
 
+// endSlotKeys ends the password of each network profile that has none any more,
+// after the station connected with the password of the whole station.
+func (s Station) endSlotKeys() Station {
+	for {
+		index := slices.IndexFunc(s.KeyChanges, func(change KeyChange) bool {
+			return change.Slot != "" && change.Key == noKey
+		})
+		if index < first {
+			return s
+		}
+
+		s = s.applyKey(index)
+	}
+}
+
+// hasSlotKey reports whether the network profile in slot has a password, or can
+// get one from an open change.
+func (s Station) hasSlotKey(slot string) bool {
+	return slot != "" && (slices.ContainsFunc(
+		s.NetworkKeys, func(key NetworkKey) bool { return key.Slot == slot },
+	) || slices.ContainsFunc(
+		s.KeyChanges, func(change KeyChange) bool {
+			return change.Slot == slot
+		},
+	))
+}
+
 // applyProfile makes the security profile of the change at index the only one.
-// The changes before it for the same slot are over, and so is every change to a
-// profile that is not higher: the station can never go back (A05.FR.09).
+// Every change to a profile that is not higher is over: the station can never
+// go back (A05.FR.09). A change to a higher profile stays open, because the
+// station can still go to the network profile that holds it (OCPP 2.0.1 and
+// 2.1, B10.FR.03).
 func (s Station) applyProfile(index int) Station {
 	applied := s.ProfileChanges[index]
 	notHigher := func(change ProfileChange) bool {
 		return change.Profile <= applied.Profile
 	}
 
-	s.ProfileChanges = slices.Concat(
-		without(s.ProfileChanges[:index], func(change ProfileChange) bool {
-			return change.Slot == applied.Slot || notHigher(change)
-		}),
-		without(s.ProfileChanges[index+next:], notHigher),
-	)
+	s.ProfileChanges = without(s.ProfileChanges, notHigher)
 	s.SecurityProfile = applied.Profile
 
 	return s
@@ -416,16 +452,16 @@ func (s Station) checkPassword(request Request) (Station, bool) {
 	active, others := s.splitNetworkKeys()
 
 	if slot, ok := findKey(active, matches); ok {
-		return s.use(slot), true
+		return s.use(slot, matches), true
 	}
 
 	if matches(s.Key) {
-		return s.use(""), true
+		return s.endSlotKeys().use("", matches), true
 	}
 
 	for index, change := range slices.Backward(s.KeyChanges) {
 		if matches(change.Key) {
-			return s.applyKey(index).use(change.Slot), true
+			return s.applyKey(index).use(change.Slot, matches), true
 		}
 	}
 
@@ -434,12 +470,34 @@ func (s Station) checkPassword(request Request) (Station, bool) {
 		return s, false
 	}
 
-	return s.use(slot), true
+	return s.use(slot, matches), true
 }
 
-// use returns the station after it connected with the password of slot.
-func (s Station) use(slot string) Station {
+// use returns the station after it connected with the password of slot. When
+// another slot has the same password, nobody can tell which one the station
+// used. A wrong guess would end a password that the station still has, so the
+// station then has no active slot.
+func (s Station) use(
+	slot string,
+	matches func(ocppsecurity.KeyHash) bool,
+) Station {
 	s.ActiveSlot = slot
+	if slot == "" {
+		return s
+	}
+
+	_, others := s.splitNetworkKeys()
+	for _, change := range s.KeyChanges {
+		if change.Slot != "" && change.Slot != slot {
+			others = append(
+				others, NetworkKey{Slot: change.Slot, Key: change.Key},
+			)
+		}
+	}
+
+	if _, ok := findKey(others, matches); ok {
+		s.ActiveSlot = ""
+	}
 
 	return s
 }

@@ -454,6 +454,8 @@ func TestEngine_Read_malformed(t *testing.T) {
 		noResultID = `[3,"",{}]`
 		// badPayload is a CALL of which only the Payload is wrong.
 		badPayload = `[2,"19223201","Heartbeat",[]]`
+		// halfPair has a Payload with one half of a surrogate pair.
+		halfPair = `[2,"19223201","DataTransfer",{"vendorId":"\ud83d"}]`
 	)
 
 	rpc := func(id string) string {
@@ -466,20 +468,20 @@ func TestEngine_Read_malformed(t *testing.T) {
 
 	for version, replies := range map[string]map[string]string{
 		engine.OCPP16: {
-			badCall: formation, badPayload: formation,
+			badCall: formation, badPayload: formation, halfPair: formation,
 			noID: "", badResult: "", badError: "", notJSON: "",
 			emptyID: "", noResultID: "",
 		},
 		engine.OCPP201: {
 			badCall: rpc(messageID), noID: rpc(noReadableID),
-			badPayload: format,
+			badPayload: format, halfPair: format,
 			emptyID:    rpc(noReadableID),
 			noResultID: "",
 			badResult:  "", badError: "", notJSON: "",
 		},
 		engine.OCPP21: {
 			badCall: rpc(messageID), noID: rpc(noReadableID),
-			badPayload: format,
+			badPayload: format, halfPair: format,
 			emptyID:    rpc(noReadableID),
 			noResultID: "",
 			badResult:  `[5,"19223201","RpcFrameworkError","",{}]`,
@@ -502,11 +504,12 @@ func TestEngine_Read_malformedAnswer(t *testing.T) {
 		t.Helper()
 
 		for frame, want := range map[string]string{
-			`[3,"19223201"]`:             messageID,
-			`[4,"19223201"]`:             messageID,
-			`[2,"19223201","Heartbeat"]`: "",
-			`[3]`:                        "",
-			`{`:                          "",
+			`[3,"19223201"]`:                   messageID,
+			`[3,"19223201",{"data":"\ud83d"}]`: messageID,
+			`[4,"19223201"]`:                   messageID,
+			`[2,"19223201","Heartbeat"]`:       "",
+			`[3]`:                              "",
+			`{`:                                "",
 		} {
 			_, err := rig.engine.Read(version.name, []byte(frame))
 
@@ -684,6 +687,13 @@ func TestEngine_Send_refuses(t *testing.T) {
 			engine.ErrInvalidCall)
 		wantError(t, rig.send(t, cleared), engine.ErrNotCall)
 
+		// A Reset needs its type, and the CSMS sends no Heartbeat.
+		for _, frame := range []string{
+			`[2,"1","Reset",{}]`, `[2,"1","Heartbeat",{}]`,
+		} {
+			wantError(t, rig.send(t, frame), engine.ErrInvalidCall)
+		}
+
 		ok(t, rig.send(t, clearCache))
 		wantError(t, rig.send(t, clearCache), ocppcore.ErrDuplicateMessageId)
 
@@ -710,6 +720,65 @@ func TestEngine_Send_clearChargingProfile(t *testing.T) {
 			wantError(t, err, engine.ErrInvalidCall)
 		}
 	})
+}
+
+// "TxProfile SHALL only be set at Charge Point ConnectorId >0." (OCPP 1.6,
+// section 3.13.1).
+func TestEngine_Send_chargingProfile16(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP16)
+	rig.receive(t, boot16)
+
+	wantError(t, rig.send(t, `[2,"1","SetChargingProfile",{"connectorId":0,`+
+		`"csChargingProfiles":{"chargingProfileId":1,"stackLevel":0,`+
+		`"chargingProfilePurpose":"TxProfile","transactionId":1,`+
+		`"chargingProfileKind":"Relative","chargingSchedule":{`+
+		`"chargingRateUnit":"A","chargingSchedulePeriod":`+
+		`[{"startPeriod":0,"limit":16}]}}}]`), engine.ErrInvalidCall)
+}
+
+// A SetNetworkProfile without a password takes the one of the slot away: the
+// station uses the password of SecurityCtrlr there (B09.FR.01, B09.FR.16).
+func TestEngine_slotWithoutPassword(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
+
+	for _, field := range []string{
+		`"basicAuthPassword":"` + newPassword + `",`, "",
+	} {
+		ok(t, rig.send(t, fmt.Sprintf(
+			fmt.Sprintf(setProfile2, field), ocppsecurity.ProfileBasic,
+		)))
+		rig.receive(t, cleared)
+	}
+
+	rig.connect(t, basic(oldPassword), nil)
+	rig.connect(t, basic(newPassword), registry.ErrRefused)
+}
+
+// connect checks a connection request, and saves the station that it gives.
+func (r *rig) connect(t *testing.T, authorization string, want error) {
+	t.Helper()
+
+	known, err := r.stations.Station(t.Context(), station)
+	ok(t, err)
+
+	admitted, err := known.SetProfile(ocppsecurity.ProfileBasic).Admit(
+		registry.Request{
+			Identity: station, Authorization: authorization,
+			Certificate: nil, TLS: false,
+		},
+	)
+	wantError(t, err, want)
+
+	if err == nil {
+		ok(t, r.stations.Update(t.Context(), station,
+			func(registry.Station) registry.Station { return admitted },
+		))
+	}
 }
 
 // Who waits for an answer is known when the answer comes.
@@ -824,6 +893,12 @@ func TestEngine_serialNumber(t *testing.T) {
 		if step.Answer.ErrorCode != "SecurityError" {
 			t.Errorf(answerIs, step.Answer.Frame)
 		}
+
+		// None does not equal the one of the certificate either.
+		rig.certify(t, serial)
+		wantError(t, rig.receive(t, strings.ReplaceAll(
+			boot2, `,"serialNumber":"SN-0001"`, "",
+		)).Fault, engine.ErrWrongSerialNumber)
 
 		ok(t, rig.stations.Delete(t.Context(), station))
 

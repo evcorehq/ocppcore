@@ -31,7 +31,7 @@ func TestEngine_Repeat(t *testing.T) {
 	forEach(t, func(t *testing.T, version protocol, rig rig) {
 		t.Helper()
 
-		answer := rig.receive(t, version.boot).Answer
+		rig.receive(t, version.boot)
 
 		written, frames := rig.session.Flush(time.Now())
 		written = written.Written(frames)
@@ -39,19 +39,94 @@ func TestEngine_Repeat(t *testing.T) {
 		session, err := rig.engine.Repeat(written, rig.read(t, version.boot))
 		ok(t, err)
 
-		_, again := session.Flush(time.Now())
+		want := oneChange
+		if version.name == engine.OCPP16 {
+			want = noChange
+		}
 
-		switch {
-		case version.name == engine.OCPP16:
-			if len(again) != noChange {
-				t.Errorf("answers = %+v, want none", again)
-			}
-		case len(again) != oneChange ||
-			again[first].Frame != string(answer.Frame):
-			t.Errorf("answers = %+v, want %s", again, answer.Frame)
-		default:
+		_, again := session.Flush(time.Now())
+		if len(again) != want {
+			t.Errorf("answers = %+v, want %d", again, want)
 		}
 	})
+}
+
+// The answer to a repeated CALL has the time of the repeat, because the station
+// sets its clock by it: "The HeartbeatResponse message SHALL contain the
+// current time of the CSMS" (G02.FR.03). The rest of the answer stays.
+func TestEngine_Repeat_currentTime(t *testing.T) {
+	t.Parallel()
+
+	const old = "2020-01-01T00:00:00Z"
+
+	for name, call := range map[string]string{
+		engine.OCPP201: boot2, engine.OCPP21: `[2,"hb-1","Heartbeat",{}]`,
+	} {
+		rig := newRig(t, name)
+		rig.receive(t, boot2)
+
+		frame := string(rig.receive(t, call).Answer.Frame)
+		sent := timeOf(t, frame)
+
+		// The first answer is old.
+		answer := &rig.session.Outbox[len(rig.session.Outbox)-oneChange]
+		answer.Frame = strings.ReplaceAll(frame, sent, old)
+
+		start := time.Now().Truncate(time.Second)
+		session, err := rig.engine.Repeat(rig.session, rig.read(t, call))
+		ok(t, err)
+
+		again := session.Outbox[len(session.Outbox)-oneChange].Frame
+		current := timeOf(t, again)
+
+		repeated, err := time.Parse(time.RFC3339, current)
+		ok(t, err)
+
+		if repeated.Before(start) ||
+			strings.ReplaceAll(again, current, sent) != frame {
+			t.Errorf("%s: answer = %s, want the current time", name, again)
+		}
+	}
+}
+
+// timeOf returns the text of the currentTime in an answer.
+func timeOf(t *testing.T, frame string) string {
+	t.Helper()
+
+	_, text, found := strings.Cut(frame, `"currentTime":"`)
+	if !found {
+		t.Fatalf(answerIs, frame)
+	}
+
+	text, _, _ = strings.Cut(text, `"`)
+
+	return text
+}
+
+// An answer without a currentTime goes out again as it was: a CALLERROR and a
+// StatusNotificationResponse.
+func TestEngine_Repeat_sameAnswer(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
+
+	for _, call := range []string{
+		`[2,"status-1","StatusNotification",{}]`,
+		`[2,"status-2","StatusNotification",{"timestamp":` +
+			`"2026-12-30T10:00:00Z","connectorStatus":"Available",` +
+			`"evseId":1,"connectorId":1}]`,
+	} {
+		answer := rig.receive(t, call).Answer
+
+		session, err := rig.engine.Repeat(rig.session, rig.read(t, call))
+		ok(t, err)
+
+		again := session.Outbox[len(session.Outbox)-oneChange].Frame
+		if again != string(answer.Frame) {
+			t.Errorf(answerIs, again)
+		}
+	}
 }
 
 func TestEngine_Repeat_unknownVersion(t *testing.T) {

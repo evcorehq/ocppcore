@@ -68,6 +68,9 @@ func checkUpdate(t *testing.T, store registry.Store) {
 	expectError(t, update, store.Update(t.Context(), station, keep),
 		registry.ErrUnknownStation)
 
+	// slot is a network profile of the station.
+	const slot = "1"
+
 	hash, err := ocppsecurity.HashBasicAuthPassword(password)
 	expectOK(t, "HashBasicAuthPassword", err)
 	expectOK(t, create, store.Create(t.Context(), registry.New(station)))
@@ -78,10 +81,11 @@ func checkUpdate(t *testing.T, store registry.Store) {
 		SetCertificateSubject(ocppsecurity.StationSubject{
 			SerialNumber: "SN-0001", OrganizationName: "Example CPO",
 		}).
-		ProposeKey("change-0", "1", hash).
+		ProposeKey("change-0", slot, hash).
 		ProposeKey("change-1", "", hash).
 		ProposeKey("change-2", "", hash).
-		ProposeProfile("change-3", "1", ocppsecurity.ProfileTLSBasic)
+		ProposeKey("change-5", slot, ocppsecurity.KeyHash{}).
+		ProposeProfile("change-3", slot, ocppsecurity.ProfileTLSBasic)
 	want.Subprotocol = engine.OCPP21
 	want.NetworkKeys = []registry.NetworkKey{{Slot: "2", Key: hash}}
 	want.ActiveSlot = "2"
