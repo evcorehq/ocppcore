@@ -14,8 +14,9 @@ with the section names of Conventional Changelog. The project follows
   network profile after the message ID. Use `""` for the password or the profile
   of the whole station.
 - A `registry.Store` keeps the new fields `NetworkKeys` and `ActiveSlot` of a
-  `Station`, and `Slot` of its open changes. An `ocppcore.SessionStore` keeps
-  the new field `Sent` of a `Session`. `storetest` checks them.
+  `Station`, and `Slot` and `ActiveSlot` of its open changes. An
+  `ocppcore.SessionStore` keeps the new field `Sent` of a `Session`. `storetest`
+  checks them.
 - The caller of `Engine.Receive` calls `Engine.Repeat` for a message that
   `SessionStore.Seen` knows, and tells the callers of `Step.Dropped`.
 - `Engine.Send` returns `ErrInvalidCall` for a security profile that is lower

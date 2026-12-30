@@ -85,6 +85,7 @@ func checkUpdate(t *testing.T, store registry.Store) {
 	want.Subprotocol = engine.OCPP21
 	want.NetworkKeys = []registry.NetworkKey{{Slot: "2", Key: hash}}
 	want.ActiveSlot = "2"
+	want = want.ProposeKey("change-4", "", hash)
 
 	expectOK(t, update, store.Update(t.Context(), stationLower,
 		func(registry.Station) registry.Station { return want }))

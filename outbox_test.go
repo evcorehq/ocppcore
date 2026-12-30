@@ -122,6 +122,27 @@ func TestRepeat(t *testing.T) {
 	}
 }
 
+// The station sends a CALL again while the first answer still waits. It gets
+// one answer, the newer one.
+func TestAnswerReplacesWaitingAnswer(t *testing.T) {
+	t.Parallel()
+
+	session := answer(
+		t, receive(t, newSession(), messageIdA, start()), messageIdA,
+	)
+
+	const newer = `[3,"19223201",{"status":"Accepted"}]`
+
+	session, _, err := receive(t, session, messageIdA, start()).
+		Answer(messageIdA, newer)
+	wantNoError(t, err)
+
+	_, sent := session.Flush(start())
+	if len(sent) != one || sent[none].Frame != newer {
+		t.Errorf("Flush sent %+v, want only %s", sent, newer)
+	}
+}
+
 // A Session keeps the last answers only, so it does not grow.
 func TestRepeatForgetsOldAnswers(t *testing.T) {
 	t.Parallel()

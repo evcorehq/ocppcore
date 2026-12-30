@@ -131,6 +131,9 @@ func (s Session) Receive(
 // message ID: the CALL was answered before, or it timed out and
 // [Session.Expire] dropped it. The caller then drops the frame: the station
 // has stopped waiting for it. On an error the returned Session is s.
+//
+// The frame takes the place of an older answer to the same message ID that
+// still waits in the outbox: the station sent the CALL again.
 func (s Session) Answer(
 	messageId, frame string,
 ) (Session, PendingCall, error) {
@@ -143,7 +146,9 @@ func (s Session) Answer(
 	s.FromStation = slices.DeleteFunc(
 		slices.Clone(s.FromStation), hasMessageId(messageId),
 	)
-	s.Outbox = append(slices.Clip(s.Outbox), Outgoing{
+	s.Outbox = append(slices.DeleteFunc(
+		slices.Clone(s.Outbox), isAnswer(messageId),
+	), Outgoing{
 		Call:      false,
 		MessageId: messageId,
 		Action:    "",

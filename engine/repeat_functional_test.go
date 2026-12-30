@@ -96,11 +96,17 @@ func TestEngine_dropsQueuedCalls(t *testing.T) {
 		ok(t, step.Fault)
 		wantDropped(t, step, stopID)
 
-		if slices.ContainsFunc(step.Session.Unanswered(),
-			func(call ocppcore.PendingCall) bool {
-				return call.MessageId == stopID
-			}) {
-			t.Errorf("the station can still get %q", stopID)
+		// The CALL in flight and the ClearCache stay.
+		calls := step.Session.Unanswered()
+		kept := make([]string, noChange, len(calls))
+
+		for _, call := range calls {
+			kept = append(kept, call.MessageId)
+		}
+
+		if !slices.Equal(kept, []string{messageID, cacheID}) {
+			t.Errorf("open CALLs = %q, want %q and %q", kept,
+				messageID, cacheID)
 		}
 	})
 }
@@ -118,13 +124,13 @@ func (r *rig) queue(t *testing.T, frame string) {
 	r.session = session
 }
 
-// wantDropped checks that step dropped the CALL messageID first, because the
-// station is not accepted.
+// wantDropped checks that step dropped the CALL messageID and no other, because
+// the station is not accepted.
 func wantDropped(t *testing.T, step engine.Step, messageID string) {
 	t.Helper()
 
-	if len(step.Dropped) == noChange {
-		t.Fatal("no CALL was dropped")
+	if len(step.Dropped) != oneChange {
+		t.Fatalf("Dropped = %+v, want one CALL", step.Dropped)
 	}
 
 	dropped := step.Dropped[first]

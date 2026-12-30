@@ -78,6 +78,10 @@ type KeyChange struct {
 	// Slot is the configurationSlot of the network profile that gets the
 	// password. Empty: the password is for the whole station.
 	Slot string
+	// ActiveSlot is the [Station.ActiveSlot] when the change was sent. The
+	// station clears the password of that network profile when it takes a
+	// password for the whole station (OCPP 2.1, B09.FR.27).
+	ActiveSlot string
 	// Key is the hash of the new password.
 	Key ocppsecurity.KeyHash
 }
@@ -236,9 +240,9 @@ func (s Station) ProposeKey(
 	messageID, slot string,
 	key ocppsecurity.KeyHash,
 ) Station {
-	s.KeyChanges = putChange(
-		s.KeyChanges, KeyChange{MessageID: messageID, Slot: slot, Key: key},
-	)
+	s.KeyChanges = putChange(s.KeyChanges, KeyChange{
+		MessageID: messageID, Slot: slot, ActiveSlot: s.ActiveSlot, Key: key,
+	})
 
 	return s
 }
@@ -268,9 +272,9 @@ func (s Station) ProposeProfile(
 
 // Accept applies the change of the station's password that the CALL messageID
 // carried, after the station accepted it. The old password is no longer right
-// (A01.FR.03). Neither is the one of the network profile that the station uses
-// now: the station clears it (OCPP 2.1, B09.FR.27). A later change of the
-// password stays open: the station has not answered it.
+// (A01.FR.03). Neither is the one of the network profile that the station used
+// when it got the CALL: the station clears it (OCPP 2.1, B09.FR.27). A later
+// change of the password stays open: the station has not answered it.
 //
 // The other changes stay open until the station connects with the new value.
 // The station goes back to the old profile when it cannot use the new one
@@ -330,12 +334,12 @@ func (s Station) DiscardProfile(messageID, slot string) Station {
 // applyKey makes the password of the change at index the only one of its slot.
 // The changes before it are over: the station handles the CALLs in order. The
 // later ones stay open. A password of the whole station also ends the one of
-// the network profile that the station uses (B09.FR.27).
+// the network profile that the station used then (B09.FR.27).
 func (s Station) applyKey(index int) Station {
 	applied := s.KeyChanges[index]
 	ended := func(slot string) bool {
 		return slot == applied.Slot ||
-			applied.Slot == "" && slot == s.ActiveSlot
+			applied.Slot == "" && slot == applied.ActiveSlot
 	}
 
 	s.NetworkKeys = without(s.NetworkKeys, func(key NetworkKey) bool {
