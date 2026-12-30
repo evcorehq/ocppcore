@@ -245,8 +245,8 @@ func (s Station) ProposeKey(
 
 // ProposeProfile opens a change of the security profile, sent in the CALL
 // messageID. The slot names the network profile that gets it, or is empty. A
-// change with the same message ID and slot is the same one, so the new one takes
-// its place.
+// change with the same message ID and slot is the same one, so the new one
+// takes its place.
 //
 // It opens no change to the profile that the station has, or to a lower one: a
 // station never goes back to a lower profile (A05.FR.09), so the registry must
@@ -272,11 +272,11 @@ func (s Station) ProposeProfile(
 // now: the station clears it (OCPP 2.1, B09.FR.27). A later change of the
 // password stays open: the station has not answered it.
 //
-// The other changes stay open until the station connects with the new value. The
-// station goes back to the old profile when it cannot use the new one
+// The other changes stay open until the station connects with the new value.
+// The station goes back to the old profile when it cannot use the new one
 // (A05.FR.08), and it uses the password of a network profile only with that
-// profile (OCPP 2.1, B09.FR.18). Accept changes nothing when the CALL carried no
-// password for the station.
+// profile (OCPP 2.1, B09.FR.18). Accept changes nothing when the CALL carried
+// no password for the station.
 func (s Station) Accept(messageID string) Station {
 	index := slices.IndexFunc(s.KeyChanges, func(change KeyChange) bool {
 		return change.MessageID == messageID && change.Slot == ""
@@ -329,8 +329,8 @@ func (s Station) DiscardProfile(messageID, slot string) Station {
 
 // applyKey makes the password of the change at index the only one of its slot.
 // The changes before it are over: the station handles the CALLs in order. The
-// later ones stay open. A password of the whole station also ends the one of the
-// network profile that the station uses (B09.FR.27).
+// later ones stay open. A password of the whole station also ends the one of
+// the network profile that the station uses (B09.FR.27).
 func (s Station) applyKey(index int) Station {
 	applied := s.KeyChanges[index]
 	ended := func(slot string) bool {
@@ -500,9 +500,9 @@ func (c ProfileChange) origin() origin {
 }
 
 // putChange returns a new list with added in the place of the change of the
-// same CALL and slot, so that the order stays the one of the CALLs. Without such
-// a change, added goes at the end, and the oldest one of its slot goes when the
-// slot has more than maxChanges.
+// same CALL and slot, so that the order stays the one of the CALLs. Without
+// such a change, added goes at the end, and the oldest one of its slot goes
+// when the slot has more than maxChanges.
 func putChange[C change](changes []C, added C) []C {
 	changes = slices.Clone(changes)
 

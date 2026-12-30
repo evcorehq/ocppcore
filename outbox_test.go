@@ -85,8 +85,8 @@ func TestWrittenKeepsTheRest(t *testing.T) {
 	}
 }
 
-// A station of OCPP 2.0.1 or 2.1 can send a CALL again with the same message ID,
-// and then gets the same answer (Part 4 section 4.1.4).
+// A station of OCPP 2.0.1 or 2.1 can send a CALL again with the same message
+// ID, and then gets the same answer (Part 4 section 4.1.4).
 func TestRepeat(t *testing.T) {
 	t.Parallel()
 

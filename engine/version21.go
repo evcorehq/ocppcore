@@ -343,8 +343,8 @@ func refuseFrame21(parseErr error) ([]byte, error) {
 
 // codeOf21 returns the ErrorCode for a malformed frame (Part 4, section 4.3):
 // FormatViolation when only its Payload is wrong ("Payload for Action is
-// syntactically incorrect"), and RpcFrameworkError for the rest ("Content of the
-// call is not a valid RPC Request").
+// syntactically incorrect"), and RpcFrameworkError for the rest ("Content of
+// the call is not a valid RPC Request").
 func codeOf21(fault *ocpp21j.ValidationError) ocpp21j.ErrorCode {
 	if fault.Field == payloadField {
 		return ocpp21j.ErrorCodeFormatViolation

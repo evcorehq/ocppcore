@@ -22,9 +22,9 @@ const (
 	cacheID = "cache-1"
 )
 
-// A station of OCPP 2.0.1 and 2.1 that got its answer too late may send the CALL
-// again with the same message ID (Part 4, section 4.1.4). OCPP 1.6 does not
-// allow it (OCPP-J 1.6 section 4.1.4).
+// A station of OCPP 2.0.1 and 2.1 that got its answer too late may send the
+// CALL again with the same message ID (Part 4, section 4.1.4). OCPP 1.6 does
+// not allow it (OCPP-J 1.6 section 4.1.4).
 func TestEngine_Repeat(t *testing.T) {
 	t.Parallel()
 
@@ -65,8 +65,8 @@ func TestEngine_Repeat_unknownVersion(t *testing.T) {
 	wantError(t, err, engine.ErrUnknownVersion)
 }
 
-// The registration status can change while a CALL of the CSMS waits. The station
-// may then no longer get it (OCPP 1.6, section 4.2; OCPP 2.0.1 and 2.1,
+// The registration status can change while a CALL of the CSMS waits. The
+// station may then no longer get it (OCPP 1.6, section 4.2; OCPP 2.0.1 and 2.1,
 // B02.FR.05).
 func TestEngine_dropsQueuedCalls(t *testing.T) {
 	t.Parallel()
