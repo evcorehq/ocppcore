@@ -6,8 +6,9 @@ Package `engine` applies the rules of OCPP 1.6, 2.0.1 and 2.1 to the messages of
 a station, for the CSMS side. It is the package to start with: one `Engine`
 serves the three versions.
 
-It has no database, no network, no goroutines and no clock. You give it stores,
-messages and the time. It gives back what changes.
+It has no database, no network and no goroutines. You give it stores, messages
+and the time that they arrived. It gives back what changes. It reads the clock
+only for the `currentTime` that it sends to a station.
 
 ## How a message goes through
 
@@ -21,6 +22,7 @@ frame --> Read --> Receive --> Step --> Flush --> Save --> write --> Written
 | --- | --- |
 | `Read` | Parses a frame of the station, or a CALL of the CSMS |
 | `Receive` | Handles a message of the station and returns a `Step`: the new session, the answer and the CALL that it ended |
+| `Repeat` | Handles a message that arrived before: a station of OCPP 2.0.1 or 2.1 gets its answer again |
 | `Send` | Checks a CALL of the CSMS against the spec and queues it |
 | `Allows` | Tells whether a version allows an identity |
 | `Subprotocols` | Lists the versions that the `Engine` serves |
@@ -53,8 +55,8 @@ memory, which `go test` runs.
 
 | File | What it holds |
 | --- | --- |
-| `engine.go` | `Engine`, `Config`, `Step` and the errors |
-| `message.go` | `Message`, `Kind` and `MalformedError` |
+| `engine.go` | `Engine` and `Config` |
+| `message.go` | `Message`, `Kind`, `Step` and the errors |
 | `version16.go`, `version201.go`, `version21.go` | What differs between the versions, behind one internal interface |
 | `changes.go` | The changes of a password or a security profile (A01, A05, B09) |
 

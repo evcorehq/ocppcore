@@ -452,26 +452,34 @@ func TestEngine_Read_malformed(t *testing.T) {
 		notJSON    = `{`
 		emptyID    = `[2,"","Heartbeat",{}]`
 		noResultID = `[3,"",{}]`
+		// badPayload is a CALL of which only the Payload is wrong.
+		badPayload = `[2,"19223201","Heartbeat",[]]`
 	)
 
 	rpc := func(id string) string {
 		return `[4,"` + id + `","RpcFrameworkError","",{}]`
 	}
 
+	// OCPP-J 1.6 section 4.2.3; OCPP 2.0.1 and 2.1 Part 4, section 4.3.
+	formation := `[4,"19223201","FormationViolation","",{}]`
+	format := `[4,"19223201","FormatViolation","",{}]`
+
 	for version, replies := range map[string]map[string]string{
 		engine.OCPP16: {
-			badCall: `[4,"19223201","FormationViolation","",{}]`,
-			noID:    "", badResult: "", badError: "", notJSON: "",
+			badCall: formation, badPayload: formation,
+			noID: "", badResult: "", badError: "", notJSON: "",
 			emptyID: "", noResultID: "",
 		},
 		engine.OCPP201: {
 			badCall: rpc(messageID), noID: rpc(noReadableID),
+			badPayload: format,
 			emptyID:    rpc(noReadableID),
 			noResultID: "",
 			badResult:  "", badError: "", notJSON: "",
 		},
 		engine.OCPP21: {
 			badCall: rpc(messageID), noID: rpc(noReadableID),
+			badPayload: format,
 			emptyID:    rpc(noReadableID),
 			noResultID: "",
 			badResult:  `[5,"19223201","RpcFrameworkError","",{}]`,
@@ -484,6 +492,30 @@ func TestEngine_Read_malformed(t *testing.T) {
 			rig.wantMalformed(t, frame, want)
 		}
 	}
+}
+
+// A malformed answer names the CALL of the CSMS that gets no other answer.
+func TestEngine_Read_malformedAnswer(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		for frame, want := range map[string]string{
+			`[3,"19223201"]`:             messageID,
+			`[4,"19223201"]`:             messageID,
+			`[2,"19223201","Heartbeat"]`: "",
+			`[3]`:                        "",
+			`{`:                          "",
+		} {
+			_, err := rig.engine.Read(version.name, []byte(frame))
+
+			fault, isMalformed := errors.AsType[*engine.MalformedError](err)
+			if !isMalformed || fault.AnswerTo != want {
+				t.Errorf("Read(%s) = %+v, want AnswerTo %q", frame, fault, want)
+			}
+		}
+	})
 }
 
 // An answer ends the CALL of the CSMS that has its message ID, and no other.
@@ -561,9 +593,10 @@ func TestEngine_securityProfile(t *testing.T) {
 	})
 }
 
-// A CALL with the security profile that the station has, or with a lower one,
-// opens no change (A05.FR.09). A network profile of OCPP 2.0.1 and 2.1 can hold
-// the one that the station has.
+// A CALL with the security profile that the station has opens no change: a
+// network profile of OCPP 2.0.1 and 2.1 can hold it. A CALL with a lower one
+// does not go out, because the station could not connect with it (A05.FR.07,
+// and A05.FR.09 of OCPP 1.6).
 func TestEngine_noHigherSecurityProfile(t *testing.T) {
 	t.Parallel()
 
@@ -572,21 +605,19 @@ func TestEngine_noHigherSecurityProfile(t *testing.T) {
 
 		ok(t, rig.stations.Update(t.Context(), station,
 			func(current registry.Station) registry.Station {
-				return current.SetProfile(ocppsecurity.ProfileBasic)
+				return current.SetProfile(ocppsecurity.ProfileTLSBasic)
 			}))
 		rig.receive(t, version.boot)
 
 		err := rig.send(t, fmt.Sprintf(
-			version.setProfile, ocppsecurity.ProfileBasic,
+			version.setProfile, ocppsecurity.ProfileTLSBasic,
 		))
 		ok(t, err)
 		rig.receive(t, cleared)
 
-		if version.name == engine.OCPP16 {
-			ok(t, rig.send(t, fmt.Sprintf(
-				version.setProfile, ocppsecurity.ProfileNone,
-			)))
-		}
+		wantError(t, rig.send(t, fmt.Sprintf(
+			version.setProfile, ocppsecurity.ProfileBasic,
+		)), engine.ErrInvalidCall)
 
 		current, err := rig.stations.Station(t.Context(), station)
 		ok(t, err)
@@ -900,7 +931,8 @@ func TestEngine_resultError21(t *testing.T) {
 	ok(t, rig.send(t, clearCache))
 
 	step := rig.receive(t, `[3,"19223201",{}]`)
-	if !strings.HasPrefix(string(step.Refusal), `[5,"19223201",`) ||
+	if !strings.HasPrefix(string(step.Refusal),
+		`[5,"19223201","OccurrenceConstraintViolation",`) ||
 		step.Answered.Action != "ClearCache" {
 		t.Errorf("Refusal = %s, Answered = %+v", step.Refusal, step.Answered)
 	}
@@ -964,7 +996,8 @@ func TestEngine_storeFails(t *testing.T) {
 		step := rig.receive(t, version.boot)
 		wantError(t, step.Fault, errStore)
 
-		if step.Answer.ErrorCode != "InternalError" {
+		// The station may send the CALL again with the same message ID.
+		if step.Answer.ErrorCode != "InternalError" || step.Taken != nil {
 			t.Errorf(answerIs, step.Answer.Frame)
 		}
 

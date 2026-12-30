@@ -5,6 +5,7 @@ package ocppcore_test
 import (
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/evcorehq/ocppcore"
@@ -81,6 +82,94 @@ func TestWrittenKeepsTheRest(t *testing.T) {
 
 	if !slices.Equal(session.Outbox, before) {
 		t.Errorf("Written changed its receiver: %+v", session.Outbox)
+	}
+}
+
+// A station of OCPP 2.0.1 or 2.1 can send a CALL again with the same message
+// ID, and then gets the same answer (Part 4 section 4.1.4).
+func TestRepeat(t *testing.T) {
+	t.Parallel()
+
+	session := answer(
+		t, receive(t, newSession(), messageIdA, start()), messageIdA,
+	)
+
+	// The answer still waits, so it goes out once.
+	_, sent := session.Repeat(messageIdA).Flush(start())
+	if len(sent) != one {
+		t.Fatalf("Flush sent %v, want one answer", idsOf(sent))
+	}
+
+	written := session.Written(sent)
+	repeated := written.Repeat(messageIdA)
+
+	_, again := repeated.Flush(start())
+	if !slices.Equal(again, sent) {
+		t.Errorf("Flush sent %+v, want %+v again", again, sent)
+	}
+
+	if len(written.Outbox) != none {
+		t.Errorf("Repeat changed its receiver: %+v", written.Outbox)
+	}
+
+	// Written twice, the answer is kept once.
+	if got := repeated.Written(again); len(got.Sent) != one {
+		t.Errorf("Sent = %+v, want one answer", got.Sent)
+	}
+
+	if got := written.Repeat(messageIdB); !reflect.DeepEqual(got, written) {
+		t.Errorf("Repeat of an unknown CALL = %+v, want %+v", got, written)
+	}
+}
+
+// The station sends a CALL again while the first answer still waits. It gets
+// one answer, the newer one.
+func TestAnswerReplacesWaitingAnswer(t *testing.T) {
+	t.Parallel()
+
+	session := answer(
+		t, receive(t, newSession(), messageIdA, start()), messageIdA,
+	)
+
+	const newer = `[3,"19223201",{"status":"Accepted"}]`
+
+	session, _, err := receive(t, session, messageIdA, start()).
+		Answer(messageIdA, newer)
+	wantNoError(t, err)
+
+	_, sent := session.Flush(start())
+	if len(sent) != one || sent[none].Frame != newer {
+		t.Errorf("Flush sent %+v, want only %s", sent, newer)
+	}
+}
+
+// A Session keeps the last answers only, so it does not grow.
+func TestRepeatForgetsOldAnswers(t *testing.T) {
+	t.Parallel()
+
+	const (
+		answers = 6
+		kept    = 4
+	)
+
+	session := newSession()
+
+	for index := range answers {
+		id := strconv.Itoa(index)
+		session = answer(t, receive(t, session, id, start()), id)
+		next, sent := session.Flush(start())
+		session = next.Written(sent)
+	}
+
+	want := []string{"2", "3", "4", "5"}
+	if got := idsOf(session.Sent); len(got) != kept ||
+		!slices.Equal(got, want) {
+		t.Errorf("Sent = %v, want %v", got, want)
+	}
+
+	_, sent := session.Repeat("1").Flush(start())
+	if len(sent) != none {
+		t.Errorf("Flush sent %v, want none", idsOf(sent))
 	}
 }
 

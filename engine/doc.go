@@ -25,8 +25,8 @@
 //  2. It loads the session, and drops the CALLs that timed out with
 //     [ocppcore.Session.Expire].
 //  3. [Engine.Receive] handles the message, and returns a [Step]. The caller
-//     skips this step for a CALL or SEND that [ocppcore.SessionStore.Seen]
-//     knows, because it was delivered before.
+//     calls [Engine.Repeat] in its place for a CALL or SEND that
+//     [ocppcore.SessionStore.Seen] knows, because it was delivered before.
 //  4. It takes the frames that may go out with [ocppcore.Session.Flush], and
 //     saves the session with Step.Taken.
 //  5. It writes the frames to the wire, and saves the session that

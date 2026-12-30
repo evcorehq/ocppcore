@@ -26,7 +26,10 @@ import "context"
 // A repeat can mean that an earlier process stopped after Save and before
 // it wrote the answer. So for a repeat the caller skips the method of the
 // message and still does the other steps, with no key to Save. Flush then
-// returns the answers that were never reported as written.
+// returns the answers that were never reported as written. In OCPP 2.0.1 and
+// 2.1 a repeat can also come from the station, which got no answer in time.
+// There the caller calls [Session.Repeat], so that Flush returns the answer
+// again.
 //
 // A store compares station identities without regard to case: "CS001"
 // and "cs001" are the same station.

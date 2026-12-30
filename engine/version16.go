@@ -51,6 +51,7 @@ func (version16) read(frame []byte) (Message, error) {
 
 		return Message{}, &MalformedError{
 			Err: errors.Join(err, replyErr), Reply: reply,
+			AnswerTo: answerTo16(err),
 		}
 	default:
 		return message16(parsed, frame), nil
@@ -93,7 +94,7 @@ func message16(parsed ocpp16j.Message, frame []byte) Message {
 func (v version16) dispatcher(receivedAt time.Time) *dispatch.Dispatcher {
 	return dispatch.New(dispatch.Config{
 		Store: v.store, Decider: v.decider,
-		Now: func() time.Time { return receivedAt },
+		Now: nil, ReceivedAt: receivedAt,
 	})
 }
 
@@ -124,8 +125,14 @@ func (version16) take(
 	return ErrNotRead
 }
 
-// sending implements version.
-func (v version16) sending(
+// retries implements version. In OCPP 1.6 a new CALL needs a new message ID
+// (OCPP-J 1.6 section 4.1.4).
+func (version16) retries() bool {
+	return false
+}
+
+// allowed implements version.
+func (v version16) allowed(
 	ctx context.Context,
 	identity string,
 	call Message,
@@ -135,21 +142,40 @@ func (v version16) sending(
 		return ErrNotRead
 	}
 
-	chargePoint := chargepoint.Identity(identity)
-
-	err := v.dispatcher(time.Time{}).Sending(ctx, chargePoint, request)
-	if err == nil {
-		err = credentials.Sending(credentials16(v))(ctx, chargePoint, request)
-	}
+	err := v.dispatcher(time.Time{}).Sending(
+		ctx, chargepoint.Identity(identity), request,
+	)
 
 	switch {
 	case errors.Is(err, dispatch.ErrNotAccepted):
 		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
-	case errors.Is(err, credentials.ErrInvalidValue):
-		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	case errors.Is(err, dispatch.ErrBootTriggered):
+		return fmt.Errorf(wrapBoth, ErrAlreadyAccepted, err)
 	default:
+		//nolint:wrapcheck // the Dispatcher names its faults.
 		return err
 	}
+}
+
+// opens implements version.
+func (v version16) opens(
+	ctx context.Context,
+	identity string,
+	call Message,
+) error {
+	request, ok := call.parsed.(ocpp16j.Call)
+	if !ok {
+		return ErrNotRead
+	}
+
+	err := credentials.Sending(credentials16(v))(
+		ctx, chargepoint.Identity(identity), request,
+	)
+	if errors.Is(err, credentials.ErrInvalidValue) {
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	}
+
+	return err
 }
 
 // answered implements version.
@@ -173,6 +199,22 @@ func (v version16) answered(
 // refuse implements version. OCPP 1.6 has no CALLRESULTERROR.
 func (version16) refuse(string, Message) ([]byte, error) {
 	return nil, nil
+}
+
+// answerTo16 returns the message ID of the CALL that a malformed CALLRESULT or
+// CALLERROR answers, or nothing when it cannot be read.
+func answerTo16(parseErr error) string {
+	fault, ok := errors.AsType[*ocpp16j.ValidationError](parseErr)
+	if !ok || fault.UniqueId == nil {
+		return ""
+	}
+
+	if fault.MessageType == ocpp16j.MessageTypeCallResult ||
+		fault.MessageType == ocpp16j.MessageTypeCallError {
+		return fault.UniqueId.String()
+	}
+
+	return ""
 }
 
 // refuseFrame16 returns the CALLERROR for a malformed CALL that ocpp16j
@@ -218,7 +260,9 @@ func (c credentials16) ProposeAuthorizationKey(
 	messageId string,
 	hash ocppsecurity.KeyHash,
 ) error {
-	return c.changes.proposeKey(ctx, string(identity), messageId, hash)
+	return c.changes.proposeKey(
+		ctx, string(identity), messageId, wholeStation, hash,
+	)
 }
 
 // ProposeSecurityProfile implements credentials.Store.
@@ -228,7 +272,9 @@ func (c credentials16) ProposeSecurityProfile(
 	messageId string,
 	profile ocppsecurity.Profile,
 ) error {
-	return c.changes.proposeProfile(ctx, string(identity), messageId, profile)
+	return c.changes.proposeProfile(
+		ctx, string(identity), messageId, wholeStation, profile,
+	)
 }
 
 // Accept implements credentials.Store.

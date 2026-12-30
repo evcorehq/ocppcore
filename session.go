@@ -53,11 +53,21 @@ type Session struct {
 	// they were added. [Session.Flush] takes out a CALL, and
 	// [Session.Written] takes out an answer.
 	Outbox []Outgoing
+	// Sent holds the last answers that the caller reported as written, oldest
+	// first. [Session.Repeat] sends one again.
+	Sent []Outgoing
 	// Revision counts the saves of the session. [SessionStore.Save] sets it,
 	// and refuses a Session with an older one, so that two processes never
 	// save over each other. Zero means that the Session was never saved.
 	Revision int64
 }
+
+// maxSent bounds [Session.Sent]. A station has one CALL in flight, and may send
+// it again when its answer is late, so it needs no older answer.
+const maxSent = 4
+
+// oldest is the index of the oldest answer in [Session.Sent].
+const oldest = 0
 
 // Outgoing is one frame that the CSMS sends to the station: a CALL, or the
 // CALLRESULT or CALLERROR that answers a CALL of the station. The package
@@ -121,6 +131,9 @@ func (s Session) Receive(
 // message ID: the CALL was answered before, or it timed out and
 // [Session.Expire] dropped it. The caller then drops the frame: the station
 // has stopped waiting for it. On an error the returned Session is s.
+//
+// The frame takes the place of an older answer to the same message ID that
+// still waits in the outbox: the station sent the CALL again.
 func (s Session) Answer(
 	messageId, frame string,
 ) (Session, PendingCall, error) {
@@ -133,7 +146,9 @@ func (s Session) Answer(
 	s.FromStation = slices.DeleteFunc(
 		slices.Clone(s.FromStation), hasMessageId(messageId),
 	)
-	s.Outbox = append(slices.Clip(s.Outbox), Outgoing{
+	s.Outbox = append(slices.DeleteFunc(
+		slices.Clone(s.Outbox), isAnswer(messageId),
+	), Outgoing{
 		Call:      false,
 		MessageId: messageId,
 		Action:    "",
@@ -244,15 +259,48 @@ func (s Session) Flush(now time.Time) (Session, []Outgoing) {
 // Written drops from the outbox the answers in frames, which the caller
 // wrote to the wire, and returns the new Session. The caller passes the
 // frames that [Session.Flush] returned, or the first of them when a write
-// failed. Written ignores the CALLs in frames: they left the outbox in
-// Flush.
+// failed. It keeps the last of them for [Session.Repeat]. Written ignores the
+// CALLs in frames: they left the outbox in Flush.
 func (s Session) Written(frames []Outgoing) Session {
-	s.Outbox = slices.DeleteFunc(
-		slices.Clone(s.Outbox),
-		func(out Outgoing) bool {
-			return !out.Call && slices.Contains(frames, out)
-		},
-	)
+	var kept []Outgoing
+
+	for _, out := range s.Outbox {
+		if out.Call || !slices.Contains(frames, out) {
+			kept = append(kept, out)
+
+			continue
+		}
+
+		s.Sent = append(slices.DeleteFunc(
+			slices.Clone(s.Sent), isAnswer(out.MessageId),
+		), out)
+	}
+
+	s.Outbox = kept
+	s.Sent = s.Sent[max(len(s.Sent)-maxSent, oldest):]
+
+	return s
+}
+
+// Repeat puts the answer to the CALL of the station with the given message ID
+// in the outbox again, and returns the new Session. The caller uses it when a
+// station sends a CALL again with the same message ID, because the answer was
+// late: "The message ID for a retried message (e.g. when no response was
+// received within timeout) MAY be identical to the message ID of the original
+// message" (OCPP 2.0.1 and 2.1 Part 4 section 4.1.4). OCPP-J 1.6 does not allow
+// it.
+//
+// Repeat changes nothing when the answer still waits in the outbox, and when
+// the Session no longer has it.
+func (s Session) Repeat(messageId string) Session {
+	if slices.ContainsFunc(s.Outbox, isAnswer(messageId)) {
+		return s
+	}
+
+	index := slices.IndexFunc(s.Sent, isAnswer(messageId))
+	if index != notFound {
+		s.Outbox = append(slices.Clip(s.Outbox), s.Sent[index])
+	}
 
 	return s
 }
@@ -368,6 +416,7 @@ func (s Session) Unanswered() []PendingCall {
 func (s Session) clone() Session {
 	s.FromStation = slices.Clone(s.FromStation)
 	s.Outbox = slices.Clone(s.Outbox)
+	s.Sent = slices.Clone(s.Sent)
 
 	return s
 }
@@ -396,6 +445,13 @@ func (s Session) timeout() time.Duration {
 	}
 
 	return s.Timeout
+}
+
+// isAnswer returns a test for the answer with the message ID.
+func isAnswer(messageId string) func(Outgoing) bool {
+	return func(out Outgoing) bool {
+		return !out.Call && out.MessageId == messageId
+	}
 }
 
 // hasMessageId returns a test for a PendingCall with the message ID.

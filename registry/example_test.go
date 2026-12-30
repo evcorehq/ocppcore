@@ -73,7 +73,7 @@ func ExampleStation_ProposeKey() {
 		SetKey(hashes[0])
 
 	// The CALL 19223201 carries the new password.
-	station = station.ProposeKey("19223201", hashes[1])
+	station = station.ProposeKey("19223201", "", hashes[1])
 
 	for _, password := range []string{
 		passwords[0], passwords[1], passwords[0],
