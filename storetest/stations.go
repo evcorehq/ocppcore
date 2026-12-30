@@ -78,10 +78,13 @@ func checkUpdate(t *testing.T, store registry.Store) {
 		SetCertificateSubject(ocppsecurity.StationSubject{
 			SerialNumber: "SN-0001", OrganizationName: "Example CPO",
 		}).
-		ProposeKey("change-1", hash).
-		ProposeKey("change-2", hash).
-		ProposeProfile("change-3", ocppsecurity.ProfileTLSBasic)
+		ProposeKey("change-0", "1", hash).
+		ProposeKey("change-1", "", hash).
+		ProposeKey("change-2", "", hash).
+		ProposeProfile("change-3", "1", ocppsecurity.ProfileTLSBasic)
 	want.Subprotocol = engine.OCPP21
+	want.NetworkKeys = []registry.NetworkKey{{Slot: "2", Key: hash}}
+	want.ActiveSlot = "2"
 
 	expectOK(t, update, store.Update(t.Context(), stationLower,
 		func(registry.Station) registry.Station { return want }))

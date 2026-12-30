@@ -54,6 +54,7 @@ func (version21) read(frame []byte) (Message, error) {
 
 		return Message{}, &MalformedError{
 			Err: errors.Join(err, replyErr), Reply: reply,
+			AnswerTo: answerTo21(err),
 		}
 	default:
 		return message21(parsed, frame), nil
@@ -171,8 +172,15 @@ func (v version21) take(
 	return err
 }
 
-// sending implements version.
-func (v version21) sending(
+// retries implements version: "The message ID for a retried message (e.g. when
+// no response was received within timeout) MAY be identical to the message ID
+// of the original message" (Part 4, section 4.1.4).
+func (version21) retries() bool {
+	return true
+}
+
+// allowed implements version.
+func (v version21) allowed(
 	ctx context.Context,
 	identity string,
 	call Message,
@@ -183,19 +191,35 @@ func (v version21) sending(
 	}
 
 	err = v.dispatcher(time.Time{}).Sending(ctx, station, request)
-	if err == nil {
-		err = credentials.Sending(credentials21(v))(ctx, station, request)
-	}
 
 	switch {
 	case errors.Is(err, dispatch.ErrNotAccepted):
 		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
-	case errors.Is(err, dispatch.ErrInvalidCall),
-		errors.Is(err, credentials.ErrInvalidValue):
+	case errors.Is(err, dispatch.ErrInvalidCall):
 		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
 	default:
+		//nolint:wrapcheck // the Dispatcher names its faults.
 		return err
 	}
+}
+
+// opens implements version.
+func (v version21) opens(
+	ctx context.Context,
+	identity string,
+	call Message,
+) error {
+	station, request, err := parsed21[ocpp21j.Call](identity, call)
+	if err != nil {
+		return err
+	}
+
+	err = credentials.Sending(credentials21(v))(ctx, station, request)
+	if errors.Is(err, credentials.ErrInvalidValue) {
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	}
+
+	return err
 }
 
 // answered implements version.
@@ -241,7 +265,7 @@ func (version21) refuse(action string, result Message) ([]byte, error) {
 func (v version21) dispatcher(receivedAt time.Time) *dispatch.Dispatcher {
 	return dispatch.New(dispatch.Config{
 		Store: v.store, Decider: v.decider,
-		Now: func() time.Time { return receivedAt },
+		Now: nil, ReceivedAt: receivedAt,
 	})
 }
 
@@ -271,9 +295,24 @@ func (v version21) checkBoot(
 	return v.changes.checkSerialNumber(ctx, identity, serialNumber.Value())
 }
 
+// answerTo21 returns the message ID of the CALL that a malformed CALLRESULT or
+// CALLERROR answers, or nothing when it cannot be read.
+func answerTo21(parseErr error) string {
+	fault, ok := errors.AsType[*ocpp21j.ValidationError](parseErr)
+	if !ok || fault.MessageId == nil {
+		return ""
+	}
+
+	if fault.MessageType == ocpp21j.MessageTypeCallResult ||
+		fault.MessageType == ocpp21j.MessageTypeCallError {
+		return fault.MessageId.String()
+	}
+
+	return ""
+}
+
 // refuseFrame21 returns the frame that answers a frame that ocpp21j rejected
-// with parseErr, with RpcFrameworkError: "Content of the call is not a valid
-// RPC Request" (Part 4, section 4.3, Table 9). A CALL gets a CALLERROR. A
+// with parseErr. A CALL gets a CALLERROR. A
 // CALLRESULT gets a CALLRESULTERROR when its message ID can be read: only a
 // CALLERROR may have the message ID "-1" (section 4.2.3). Every other frame
 // gets nothing: "the system is allowed to drop the message" (section 4.2.3).
@@ -288,18 +327,30 @@ func refuseFrame21(parseErr error) ([]byte, error) {
 		return unreadable21()
 	case fault.MessageType == ocpp21j.MessageTypeCall:
 		return encode21(ocpp21j.NewCallError(
-			*fault.MessageId, ocpp21j.ErrorCodeRpcFrameworkError,
+			*fault.MessageId, codeOf21(fault),
 			noDescription, json.RawMessage(noDetails),
 		))
 	case fault.MessageType == ocpp21j.MessageTypeCallResult &&
 		fault.MessageId != nil:
 		return encode21(ocpp21j.NewCallResultError(
-			*fault.MessageId, ocpp21j.ErrorCodeRpcFrameworkError,
+			*fault.MessageId, codeOf21(fault),
 			noDescription, json.RawMessage(noDetails),
 		))
 	default:
 		return nil, nil
 	}
+}
+
+// codeOf21 returns the ErrorCode for a malformed frame (Part 4, section 4.3):
+// FormatViolation when only its Payload is wrong ("Payload for Action is
+// syntactically incorrect"), and RpcFrameworkError for the rest ("Content of the
+// call is not a valid RPC Request").
+func codeOf21(fault *ocpp21j.ValidationError) ocpp21j.ErrorCode {
+	if fault.Field == payloadField {
+		return ocpp21j.ErrorCodeFormatViolation
+	}
+
+	return ocpp21j.ErrorCodeRpcFrameworkError
 }
 
 // encode21 returns the frame of message, or err.
@@ -345,20 +396,22 @@ type credentials21 version21
 func (c credentials21) ProposeBasicAuthPassword(
 	ctx context.Context,
 	identity ocpp21j.ChargingStationIdentity,
-	messageId string,
+	messageId, slot string,
 	hash ocppsecurity.KeyHash,
 ) error {
-	return c.changes.proposeKey(ctx, identity.Value(), messageId, hash)
+	return c.changes.proposeKey(ctx, identity.Value(), messageId, slot, hash)
 }
 
 // ProposeSecurityProfile implements credentials.Store.
 func (c credentials21) ProposeSecurityProfile(
 	ctx context.Context,
 	identity ocpp21j.ChargingStationIdentity,
-	messageId string,
+	messageId, slot string,
 	profile ocppsecurity.Profile,
 ) error {
-	return c.changes.proposeProfile(ctx, identity.Value(), messageId, profile)
+	return c.changes.proposeProfile(
+		ctx, identity.Value(), messageId, slot, profile,
+	)
 }
 
 // Accept implements credentials.Store.
@@ -377,4 +430,22 @@ func (c credentials21) Discard(
 	messageId string,
 ) error {
 	return c.changes.discard(ctx, identity.Value(), messageId)
+}
+
+// DiscardBasicAuthPassword implements credentials.Store.
+func (c credentials21) DiscardBasicAuthPassword(
+	ctx context.Context,
+	identity ocpp21j.ChargingStationIdentity,
+	messageId, slot string,
+) error {
+	return c.changes.discardKey(ctx, identity.Value(), messageId, slot)
+}
+
+// DiscardSecurityProfile implements credentials.Store.
+func (c credentials21) DiscardSecurityProfile(
+	ctx context.Context,
+	identity ocpp21j.ChargingStationIdentity,
+	messageId, slot string,
+) error {
+	return c.changes.discardProfile(ctx, identity.Value(), messageId, slot)
 }

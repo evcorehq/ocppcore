@@ -47,8 +47,8 @@ func TestMemory_SharesNoList(t *testing.T) {
 	}
 
 	given := registry.New(memoryStation).
-		ProposeKey(kept, ocppsecurity.KeyHash{}).
-		ProposeProfile(kept, ocppsecurity.ProfileBasic)
+		ProposeKey(kept, "", ocppsecurity.KeyHash{}).
+		ProposeProfile(kept, "", ocppsecurity.ProfileBasic)
 	noError(store.Create(t.Context(), given))
 	spoil(given)
 

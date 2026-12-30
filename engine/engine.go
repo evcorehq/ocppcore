@@ -44,6 +44,16 @@ const (
 	// unreadableID is the message ID of the CALLERROR for a CALL whose
 	// message ID cannot be read.
 	unreadableID = "-1"
+	// payloadField is the Field of an error about the Payload of a frame.
+	payloadField = "Payload"
+	// internalError is the errorCode for a fault of the CSMS.
+	internalError = "InternalError"
+	// bootNotification is the Action that sets the registration status.
+	bootNotification = "BootNotification"
+	// wholeStation is the slot of a password or security profile that belongs
+	// to no network profile. Only OCPP 2.1 has a password for each network
+	// profile.
+	wholeStation = ""
 )
 
 // Config holds what an [Engine] needs. The Engine serves each version that
@@ -102,8 +112,13 @@ type version interface {
 		send Message,
 		receivedAt time.Time,
 	) error
-	// sending checks a CALL of the CSMS and notes what it changes.
-	sending(ctx context.Context, identity string, call Message) error
+	// retries reports whether a station may send a CALL again with the same
+	// message ID.
+	retries() bool
+	// allowed checks whether the station may get a CALL of the CSMS now.
+	allowed(ctx context.Context, identity string, call Message) error
+	// opens notes what a CALL of the CSMS changes.
+	opens(ctx context.Context, identity string, call Message) error
 	// answered notes what the answer to a CALL of the CSMS changes.
 	answered(
 		ctx context.Context,
@@ -189,8 +204,8 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //     [ErrResultRefused].
 //
 // Call [ocppcore.Session.Expire] first, so that an answer that came too late
-// ends no CALL. Do not call Receive for a CALL or SEND that
-// [ocppcore.SessionStore.Seen] knows: it was handled before.
+// ends no CALL. For a CALL or SEND that [ocppcore.SessionStore.Seen] knows,
+// call [Engine.Repeat] in place of Receive: it was handled before.
 //
 // An error means that the station gets no answer. The caller saves nothing and
 // may try again.
@@ -230,13 +245,39 @@ func (e *Engine) Receive(
 	}
 }
 
+// Repeat handles a CALL or SEND that [ocppcore.SessionStore.Seen] knows, and
+// returns the new session. It changes nothing in the stores of the versions.
+//
+// A station of OCPP 2.0.1 or 2.1 that got no answer in time may send its CALL
+// again with the same message ID (Part 4, section 4.1.4). Repeat puts the
+// answer that the CSMS gave in the outbox again, as long as the session has it.
+// A station of OCPP 1.6 needs a new message ID for each CALL (OCPP-J 1.6
+// section 4.1.4), so there the repeat comes from the link and gets no second
+// answer.
+func (e *Engine) Repeat(
+	session ocppcore.Session,
+	message Message,
+) (ocppcore.Session, error) {
+	served, err := e.version(session.Subprotocol)
+	if err != nil {
+		return session, err
+	}
+
+	if message.Kind != KindCall || !served.retries() {
+		return session, nil
+	}
+
+	return session.Repeat(message.ID), nil
+}
+
 // Send puts a CALL of the CSMS in the outbox of session, and returns the new
 // session. The CALL goes out at a later [ocppcore.Session.Flush], once no
 // other CALL of the CSMS is in flight.
 //
 // Before that, Send applies the rules that the spec gives to the CSMS. It
 // returns an error that wraps [ErrInvalidCall] for a CALL that the spec does
-// not allow, [ErrNotAccepted] for one that the station must not get yet, and
+// not allow, [ErrNotAccepted] for one that the station must not get yet,
+// [ErrAlreadyAccepted] for one that it must not get any more, and
 // [registry.ErrUnknownStation] for a change of the credentials of a station
 // that is not in the registry. It also opens a change of the password or of
 // the security profile, so that the station can connect with the old value
@@ -274,7 +315,11 @@ func (e *Engine) Send(
 		return session, fmt.Errorf(wrapAction, call.Action, err)
 	}
 
-	err = served.sending(ctx, session.Identity, call)
+	err = served.allowed(ctx, session.Identity, call)
+	if err == nil {
+		err = served.opens(ctx, session.Identity, call)
+	}
+
 	if err != nil {
 		return session, fmt.Errorf(wrapAction, call.Action, err)
 	}
@@ -286,7 +331,9 @@ func (e *Engine) Send(
 // tells no message from another. The station gets the same answer as for a
 // message ID that cannot be read.
 func refuseEmptyID(served version, message Message) error {
-	fault := &MalformedError{Err: ocppcore.ErrEmptyMessageId, Reply: nil}
+	fault := &MalformedError{
+		Err: ocppcore.ErrEmptyMessageId, Reply: nil, AnswerTo: "",
+	}
 
 	if message.Kind == KindCall {
 		reply, err := served.unreadable()
@@ -341,9 +388,54 @@ func receiveCall(
 
 	step := unchanged(session, fault)
 	step.Answer = answer
-	step.Taken = []ocppcore.MessageKey{taken(session, call)}
+
+	if !served.retries() || answer.ErrorCode != internalError {
+		step.Taken = []ocppcore.MessageKey{taken(session, call)}
+	}
+
+	if call.Action == bootNotification {
+		step = dropRefused(ctx, served, step)
+	}
 
 	return step, nil
+}
+
+// dropRefused checks the queued CALLs of the CSMS again after the answer to a
+// BootNotification, because the registration status decides what a station may
+// get. A CALL of which the check fails goes too: it could break the spec.
+func dropRefused(ctx context.Context, served version, step Step) Step {
+	for _, call := range step.Session.Outbox {
+		if !call.Call {
+			continue
+		}
+
+		message, err := served.read([]byte(call.Frame))
+		if err == nil {
+			err = served.allowed(ctx, step.Session.Identity, message)
+		}
+
+		if err != nil {
+			step = drop(step, call, err)
+		}
+	}
+
+	return step
+}
+
+// drop takes a queued CALL of the CSMS out of the session of step.
+func drop(step Step, call ocppcore.Outgoing, reason error) Step {
+	session, err := step.Session.Cancel(call.MessageId)
+	step.Session = session
+	step.Dropped = append(step.Dropped, DroppedCall{
+		Err: fmt.Errorf(wrapAction, call.Action, errors.Join(reason, err)),
+		Call: ocppcore.PendingCall{
+			MessageId: call.MessageId, Action: call.Action,
+			Caller: call.Caller,
+			SentAt: time.Time{}, Deadline: time.Time{},
+		},
+	})
+
+	return step
 }
 
 // receiveSend takes a SEND of the station.
@@ -400,7 +492,7 @@ func unchanged(session ocppcore.Session, fault error) Step {
 	return Step{
 		Session: session, Fault: fault,
 		Answer: Message{}, Answered: ocppcore.PendingCall{},
-		Refusal: nil, Taken: nil,
+		Refusal: nil, Taken: nil, Dropped: nil,
 	}
 }
 

@@ -112,6 +112,8 @@ returned to the wire, in order, pass them to `Written` and save again.
 - `Written` drops the answers that you wrote to the wire. Until then every
   `Flush` returns them again, so a crash between the save and the write
   loses no answer. A CALL of the CSMS goes out at most once.
+- `Repeat` puts a written answer in the outbox again. A station of OCPP 2.0.1 or
+  2.1 may send a CALL again with the same message ID when the answer was late.
 - `Cancel` takes back a queued CALL that nobody waits for any more. A CALL
   on the wire cannot be taken back.
 - `Expire` drops the CALLs that timed out; call it first. `Deadline` says

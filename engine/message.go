@@ -80,10 +80,26 @@ type Step struct {
 	// caller writes it to the wire.
 	Refusal []byte
 	// Taken names the CALL or SEND of the station, to record with Session, so
-	// that a second delivery of it is applied only once.
+	// that a second delivery of it is applied only once. It is empty for a CALL
+	// of OCPP 2.0.1 or 2.1 that met a fault of the CSMS and got InternalError:
+	// the station may send it again with the same message ID (Part 4, section
+	// 4.1.4), and the CSMS then handles it as a new one.
 	Taken []ocppcore.MessageKey
+	// Dropped holds the queued CALLs of the CSMS that the station may no longer
+	// get, because the CSMS answered its BootNotification with another status.
+	// Session no longer has them. The caller tells whoever waits for each.
+	Dropped []DroppedCall
 	// Session is the session after the message.
 	Session ocppcore.Session
+}
+
+// DroppedCall is a CALL of the CSMS that never went out.
+type DroppedCall struct {
+	// Err is the rule that the CALL breaks now. It wraps the same errors as the
+	// one of [Engine.Send].
+	Err error
+	// Call is the CALL. It was not sent, so its SentAt and Deadline are zero.
+	Call ocppcore.PendingCall
 }
 
 // Errors of the package.
@@ -107,6 +123,10 @@ var (
 	// has not accepted the station (OCPP 1.6, section 4.2; OCPP 2.0.1 and
 	// 2.1, B02.FR.05 and B03.FR.03).
 	ErrNotAccepted = errors.New("engine: the station is not accepted")
+	// ErrAlreadyAccepted reports a TriggerMessage.req for a
+	// BootNotification.req to a Charge Point that the CSMS has accepted (OCPP
+	// 1.6 errata v4.0, item 3.40).
+	ErrAlreadyAccepted = errors.New("engine: the station is accepted")
 	// ErrResultRefused reports a CALLRESULTERROR: the station could not
 	// process a CALLRESULT of the CSMS (OCPP 2.1 Part 4, section 4.2.3). It
 	// gets no answer.
@@ -132,6 +152,10 @@ type MalformedError struct {
 	// CALL, a CALLRESULTERROR for a CALLRESULT of OCPP 2.1, or nil when the
 	// spec asks for no answer. The caller writes it to the wire.
 	Reply []byte
+	// AnswerTo is the message ID of the CALL of the CSMS that a malformed
+	// CALLRESULT or CALLERROR answers, or empty. No other answer comes, so the
+	// caller ends that CALL with [ocppcore.Session.Resolve].
+	AnswerTo string
 }
 
 // Error implements error.

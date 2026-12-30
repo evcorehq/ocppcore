@@ -54,6 +54,7 @@ func (version201) read(frame []byte) (Message, error) {
 
 		return Message{}, &MalformedError{
 			Err: errors.Join(err, replyErr), Reply: reply,
+			AnswerTo: answerTo201(err),
 		}
 	default:
 		return message201(parsed, frame), nil
@@ -145,8 +146,15 @@ func (version201) take(
 	return ErrNotRead
 }
 
-// sending implements version.
-func (v version201) sending(
+// retries implements version: "The message ID for a retried message (e.g. when
+// no response was received within timeout) MAY be identical to the message ID
+// of the original message" (Part 4, section 4.1.4).
+func (version201) retries() bool {
+	return true
+}
+
+// allowed implements version.
+func (v version201) allowed(
 	ctx context.Context,
 	identity string,
 	call Message,
@@ -157,19 +165,35 @@ func (v version201) sending(
 	}
 
 	err = v.dispatcher(time.Time{}).Sending(ctx, station, request)
-	if err == nil {
-		err = credentials.Sending(credentials201(v))(ctx, station, request)
-	}
 
 	switch {
 	case errors.Is(err, dispatch.ErrNotAccepted):
 		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
-	case errors.Is(err, dispatch.ErrInvalidCall),
-		errors.Is(err, credentials.ErrInvalidValue):
+	case errors.Is(err, dispatch.ErrInvalidCall):
 		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
 	default:
+		//nolint:wrapcheck // the Dispatcher names its faults.
 		return err
 	}
+}
+
+// opens implements version.
+func (v version201) opens(
+	ctx context.Context,
+	identity string,
+	call Message,
+) error {
+	station, request, err := parsed201[ocpp201j.Call](identity, call)
+	if err != nil {
+		return err
+	}
+
+	err = credentials.Sending(credentials201(v))(ctx, station, request)
+	if errors.Is(err, credentials.ErrInvalidValue) {
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+	}
+
+	return err
 }
 
 // answered implements version.
@@ -197,7 +221,7 @@ func (version201) refuse(string, Message) ([]byte, error) {
 func (v version201) dispatcher(receivedAt time.Time) *dispatch.Dispatcher {
 	return dispatch.New(dispatch.Config{
 		Store: v.store, Decider: v.decider,
-		Now: func() time.Time { return receivedAt },
+		Now: nil, ReceivedAt: receivedAt,
 	})
 }
 
@@ -227,9 +251,24 @@ func (v version201) checkBoot(
 	return v.changes.checkSerialNumber(ctx, identity, serialNumber.Value())
 }
 
+// answerTo201 returns the message ID of the CALL that a malformed CALLRESULT or
+// CALLERROR answers, or nothing when it cannot be read.
+func answerTo201(parseErr error) string {
+	fault, ok := errors.AsType[*ocpp201j.ValidationError](parseErr)
+	if !ok || fault.MessageId == nil {
+		return ""
+	}
+
+	if fault.MessageType == ocpp201j.MessageTypeCallResult ||
+		fault.MessageType == ocpp201j.MessageTypeCallError {
+		return fault.MessageId.String()
+	}
+
+	return ""
+}
+
 // refuseFrame201 returns the CALLERROR for a malformed CALL that ocpp201j
-// rejected with parseErr, with RpcFrameworkError: "Content of the call is not a
-// valid RPC Request" (Part 4, section 4.3). Every other frame gets nothing.
+// rejected with parseErr. Every other frame gets nothing.
 func refuseFrame201(parseErr error) ([]byte, error) {
 	fault, ok := errors.AsType[*ocpp201j.ValidationError](parseErr)
 	if !ok || fault.MessageType != ocpp201j.MessageTypeCall {
@@ -241,9 +280,21 @@ func refuseFrame201(parseErr error) ([]byte, error) {
 	}
 
 	return encode201(ocpp201j.NewCallError(
-		*fault.MessageId, ocpp201j.ErrorCodeRpcFrameworkError,
+		*fault.MessageId, codeOf201(fault),
 		noDescription, json.RawMessage(noDetails),
 	))
+}
+
+// codeOf201 returns the ErrorCode for a malformed frame (Part 4, section 4.3):
+// FormatViolation when only its Payload is wrong ("Payload for Action is
+// syntactically incorrect"), and RpcFrameworkError for the rest ("Content of
+// the call is not a valid RPC Request").
+func codeOf201(fault *ocpp201j.ValidationError) ocpp201j.ErrorCode {
+	if fault.Field == payloadField {
+		return ocpp201j.ErrorCodeFormatViolation
+	}
+
+	return ocpp201j.ErrorCodeRpcFrameworkError
 }
 
 // encode201 returns the frame of message, or err.
@@ -292,7 +343,9 @@ func (c credentials201) ProposeBasicAuthPassword(
 	messageId string,
 	hash ocppsecurity.KeyHash,
 ) error {
-	return c.changes.proposeKey(ctx, identity.Value(), messageId, hash)
+	return c.changes.proposeKey(
+		ctx, identity.Value(), messageId, wholeStation, hash,
+	)
 }
 
 // ProposeSecurityProfile implements credentials.Store.
@@ -302,7 +355,9 @@ func (c credentials201) ProposeSecurityProfile(
 	messageId string,
 	profile ocppsecurity.Profile,
 ) error {
-	return c.changes.proposeProfile(ctx, identity.Value(), messageId, profile)
+	return c.changes.proposeProfile(
+		ctx, identity.Value(), messageId, wholeStation, profile,
+	)
 }
 
 // Accept implements credentials.Store.

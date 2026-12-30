@@ -211,7 +211,7 @@ func TestStation_OpenKeyChange(t *testing.T) {
 
 	before, after := newPassword(t, oldText), newPassword(t, newText)
 	station := onProfile(ocppsecurity.ProfileBasic, before).
-		ProposeKey(firstChange, after.hash)
+		ProposeKey(firstChange, "", after.hash)
 
 	if got := admit(t, station, plain(before.header)); !got.Equal(station) {
 		t.Errorf("the old password changed the station to %+v", got)
@@ -228,8 +228,8 @@ func TestStation_AcceptKey(t *testing.T) {
 
 	before, after := newPassword(t, oldText), newPassword(t, newText)
 	station := onProfile(ocppsecurity.ProfileBasic, before).
-		ProposeKey(firstChange, newPassword(t, otherText).hash).
-		ProposeKey(secondChange, after.hash).
+		ProposeKey(firstChange, "", newPassword(t, otherText).hash).
+		ProposeKey(secondChange, "", after.hash).
 		Accept(secondChange)
 
 	if len(station.KeyChanges) != none {
@@ -248,8 +248,8 @@ func TestStation_LaterKeyStaysOpen(t *testing.T) {
 	before, after := newPassword(t, oldText), newPassword(t, newText)
 	other := newPassword(t, otherText)
 	open := onProfile(ocppsecurity.ProfileBasic, before).
-		ProposeKey(firstChange, after.hash).
-		ProposeKey(secondChange, other.hash)
+		ProposeKey(firstChange, "", after.hash).
+		ProposeKey(secondChange, "", other.hash)
 
 	for name, station := range map[string]Station{
 		"Accept": open.Accept(firstChange),
@@ -272,11 +272,11 @@ func TestStation_ProposeAgain(t *testing.T) {
 
 	key := newPassword(t, newText)
 	once := New(identity).
-		ProposeKey(firstChange, key.hash).
-		ProposeProfile(secondChange, ocppsecurity.ProfileBasic)
+		ProposeKey(firstChange, "", key.hash).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileBasic)
 	twice := once.
-		ProposeKey(firstChange, key.hash).
-		ProposeProfile(secondChange, ocppsecurity.ProfileBasic)
+		ProposeKey(firstChange, "", key.hash).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileBasic)
 
 	if !twice.Equal(once) {
 		t.Errorf("station = %+v, want %+v", twice, once)
@@ -290,13 +290,13 @@ func TestStation_ProposeAgainKeepsOrder(t *testing.T) {
 
 	key, other := newPassword(t, newText), newPassword(t, otherText)
 	once := New(identity).
-		ProposeKey(firstChange, key.hash).
-		ProposeKey(secondChange, other.hash).
-		ProposeProfile(firstChange, ocppsecurity.ProfileBasic).
-		ProposeProfile(secondChange, ocppsecurity.ProfileTLSBasic)
+		ProposeKey(firstChange, "", key.hash).
+		ProposeKey(secondChange, "", other.hash).
+		ProposeProfile(firstChange, "", ocppsecurity.ProfileBasic).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileTLSBasic)
 	twice := once.
-		ProposeKey(firstChange, key.hash).
-		ProposeProfile(firstChange, ocppsecurity.ProfileBasic)
+		ProposeKey(firstChange, "", key.hash).
+		ProposeProfile(firstChange, "", ocppsecurity.ProfileBasic)
 
 	if !twice.Equal(once) {
 		t.Errorf("station = %+v, want %+v", twice, once)
@@ -310,8 +310,8 @@ func TestStation_LowerProfile(t *testing.T) {
 
 	key := newPassword(t, oldText)
 	station := onProfile(ocppsecurity.ProfileTLSBasic, key).
-		ProposeProfile(firstChange, ocppsecurity.ProfileNone).
-		ProposeProfile(secondChange, ocppsecurity.ProfileBasic)
+		ProposeProfile(firstChange, "", ocppsecurity.ProfileNone).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileBasic)
 
 	refuse(t, station, plain(""))
 	refuse(t, station, plain(key.header))
@@ -326,8 +326,11 @@ func TestStation_StoredLowerProfile(t *testing.T) {
 	key := newPassword(t, oldText)
 	station := onProfile(ocppsecurity.ProfileBasic, key)
 	station.ProfileChanges = []ProfileChange{
-		{MessageID: firstChange, Profile: ocppsecurity.ProfileTLSBasic},
-		{MessageID: secondChange, Profile: ocppsecurity.ProfileNone},
+		{
+			MessageID: firstChange, Slot: "",
+			Profile: ocppsecurity.ProfileTLSBasic,
+		},
+		{MessageID: secondChange, Slot: "", Profile: ocppsecurity.ProfileNone},
 	}
 
 	refuse(t, station, plain(""))
@@ -350,10 +353,10 @@ func TestStation_LaterProfileStaysOpen(t *testing.T) {
 	key := newPassword(t, oldText)
 	station := onProfile(ocppsecurity.ProfileBasic, key).
 		SetCertificateSubject(subject()).
-		ProposeProfile(firstChange, ocppsecurity.ProfileTLSBasic).
-		ProposeProfile(secondChange, ocppsecurity.ProfileBasic).
+		ProposeProfile(firstChange, "", ocppsecurity.ProfileTLSBasic).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileBasic).
 		ProposeProfile(
-			thirdChange, ocppsecurity.ProfileTLSClientCertificate,
+			thirdChange, "", ocppsecurity.ProfileTLSClientCertificate,
 		)
 
 	station = admit(t, station, overTLS(key.header))
@@ -369,7 +372,7 @@ func TestStation_DiscardKey(t *testing.T) {
 
 	before, after := newPassword(t, oldText), newPassword(t, newText)
 	station := onProfile(ocppsecurity.ProfileBasic, before).
-		ProposeKey(firstChange, after.hash).
+		ProposeKey(firstChange, "", after.hash).
 		Discard(firstChange)
 
 	refuse(t, station, plain(after.header))
@@ -381,7 +384,7 @@ func TestStation_UnknownChange(t *testing.T) {
 	t.Parallel()
 
 	station := onProfile(ocppsecurity.ProfileBasic, newPassword(t, oldText)).
-		ProposeKey(firstChange, newPassword(t, newText).hash)
+		ProposeKey(firstChange, "", newPassword(t, newText).hash)
 
 	for name, got := range map[string]Station{
 		"Accept":  station.Accept(secondChange),
@@ -401,7 +404,7 @@ func TestStation_ProfileChange(t *testing.T) {
 
 	key := newPassword(t, oldText)
 	station := onProfile(ocppsecurity.ProfileBasic, key).
-		ProposeProfile(firstChange, ocppsecurity.ProfileTLSBasic).
+		ProposeProfile(firstChange, "", ocppsecurity.ProfileTLSBasic).
 		Accept(firstChange)
 
 	if got := admit(t, station, plain(key.header)); !got.Equal(station) {
@@ -426,7 +429,7 @@ func TestStation_ProfileToCertificate(t *testing.T) {
 	station := onProfile(ocppsecurity.ProfileTLSBasic, key).
 		SetCertificateSubject(subject()).
 		ProposeProfile(
-			firstChange, ocppsecurity.ProfileTLSClientCertificate,
+			firstChange, "", ocppsecurity.ProfileTLSClientCertificate,
 		).
 		Accept(firstChange)
 
@@ -460,8 +463,8 @@ func TestStation_ProfileFromNone(t *testing.T) {
 
 	key := newPassword(t, oldText)
 	station := New(identity).
-		ProposeKey(firstChange, key.hash).Accept(firstChange).
-		ProposeProfile(secondChange, ocppsecurity.ProfileBasic).
+		ProposeKey(firstChange, "", key.hash).Accept(firstChange).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileBasic).
 		Accept(secondChange)
 
 	station = admit(t, station, plain(key.header))
@@ -477,10 +480,17 @@ func TestStation_DiscardProfile(t *testing.T) {
 
 	key := newPassword(t, oldText)
 	station := onProfile(ocppsecurity.ProfileBasic, key).
-		ProposeProfile(firstChange, ocppsecurity.ProfileTLSBasic).
+		SetCertificateSubject(subject()).
+		ProposeProfile(firstChange, "", ocppsecurity.ProfileTLSBasic).
+		ProposeProfile(
+			secondChange, "", ocppsecurity.ProfileTLSClientCertificate,
+		).
 		Discard(firstChange)
 
 	refuse(t, station, overTLS(key.header))
+
+	// The change of the other CALL stays open.
+	admit(t, station, withCertificate(t, subject().SerialNumber))
 }
 
 // A change by hand ends every open change of the same kind.
@@ -489,8 +499,8 @@ func TestStation_SetByHand(t *testing.T) {
 
 	key := newPassword(t, oldText)
 	station := New(identity).
-		ProposeKey(firstChange, newPassword(t, newText).hash).
-		ProposeProfile(secondChange, ocppsecurity.ProfileTLSBasic).
+		ProposeKey(firstChange, "", newPassword(t, newText).hash).
+		ProposeProfile(secondChange, "", ocppsecurity.ProfileTLSBasic).
 		SetKey(key.hash).
 		SetProfile(ocppsecurity.ProfileBasic)
 
@@ -508,13 +518,20 @@ func TestStation_ChangeLimit(t *testing.T) {
 
 	for change := range maxChanges + maxChanges {
 		id := strconv.Itoa(change)
-		station = station.ProposeKey(id, hash).
-			ProposeProfile(id, ocppsecurity.ProfileBasic)
+		station = station.ProposeKey(id, "", hash).
+			ProposeProfile(id, "", ocppsecurity.ProfileBasic)
 	}
 
 	if len(station.KeyChanges) != maxChanges ||
 		len(station.ProfileChanges) != maxChanges {
 		t.Errorf("open changes = %d and %d, want %d", len(station.KeyChanges),
 			len(station.ProfileChanges), maxChanges)
+	}
+
+	// The oldest changes went.
+	want := strconv.Itoa(maxChanges)
+	if station.KeyChanges[first].MessageID != want ||
+		station.ProfileChanges[first].MessageID != want {
+		t.Errorf("station = %+v, want %s as its oldest change", station, want)
 	}
 }
