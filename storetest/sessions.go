@@ -73,6 +73,10 @@ func fullSession(start time.Time) ocppcore.Session {
 				Caller: "instance-1/3",
 			},
 		},
+		Sent: []ocppcore.Outgoing{{
+			Call: false, MessageId: "station-1", Action: "",
+			Frame: `[3,"station-1",{}]`, Caller: "",
+		}},
 		Revision: unsaved,
 	}
 }
@@ -89,6 +93,7 @@ func emptySession(connectionID string, revision int64) ocppcore.Session {
 		ToStation:    ocppcore.PendingCall{},
 		FromStation:  nil,
 		Outbox:       nil,
+		Sent:         nil,
 		Revision:     revision,
 	}
 }
@@ -126,6 +131,7 @@ func normal(session ocppcore.Session) ocppcore.Session {
 
 	session.FromStation = nilWhenEmpty(session.FromStation)
 	session.Outbox = nilWhenEmpty(session.Outbox)
+	session.Sent = nilWhenEmpty(session.Sent)
 
 	return session
 }
@@ -277,8 +283,8 @@ func checkMessageScope(t *testing.T, store ocppcore.SessionStore) {
 	key := messageKey(connectionOne)
 	otherSender := key
 	otherSender.Sender = ocppcore.CSMSToStation
-	otherStation := key
-	otherStation.Identity = "CS002"
+	otherIdentity := key
+	otherIdentity.Identity = otherStation
 
 	_, err := store.Save(t.Context(), emptySession(connectionOne, unsaved), key)
 	expectOK(t, save, err)
@@ -288,7 +294,7 @@ func checkMessageScope(t *testing.T, store ocppcore.SessionStore) {
 	expectSeen(t, store, lower, true)
 
 	for _, other := range []ocppcore.MessageKey{
-		otherSender, otherStation, messageKey(connectionTwo),
+		otherSender, otherIdentity, messageKey(connectionTwo),
 	} {
 		expectSeen(t, store, other, false)
 	}
@@ -311,6 +317,15 @@ func checkDeleteSession(t *testing.T, store ocppcore.SessionStore) {
 	)
 	expectOK(t, save, err)
 
+	// Another station can have a connection with the same ID.
+	other := emptySession(connectionTwo, unsaved)
+	other.Identity = otherStation
+	otherKey := newer
+	otherKey.Identity = otherStation
+
+	_, err = store.Save(t.Context(), other, otherKey)
+	expectOK(t, save, err)
+
 	err = store.Delete(t.Context(), station, connectionOne)
 	expectError(t, remove, err, ocppcore.ErrNoSession)
 	expectSeen(t, store, older, false)
@@ -319,6 +334,7 @@ func checkDeleteSession(t *testing.T, store ocppcore.SessionStore) {
 
 	expectOK(t, remove, store.Delete(t.Context(), station, connectionTwo))
 	expectSeen(t, store, newer, false)
+	expectSeen(t, store, otherKey, true)
 
 	_, err = store.Load(t.Context(), station)
 	expectError(t, load, err, ocppcore.ErrNoSession)

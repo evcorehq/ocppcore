@@ -67,6 +67,7 @@ func newSession() ocppcore.Session {
 		ToStation:    ocppcore.PendingCall{},
 		FromStation:  nil,
 		Outbox:       nil,
+		Sent:         nil,
 		Revision:     none,
 	}
 }

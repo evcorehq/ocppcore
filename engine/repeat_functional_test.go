@@ -1,0 +1,204 @@
+//go:build !unit && !integration
+
+package engine_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/evcorehq/ocpp16/dispatch"
+	"github.com/evcorehq/ocppcore"
+	"github.com/evcorehq/ocppcore/engine"
+)
+
+const (
+	// first is the index of the first element of a list.
+	first = 0
+
+	stopID  = "stop-1"
+	cacheID = "cache-1"
+)
+
+// A station of OCPP 2.0.1 and 2.1 that got its answer too late may send the CALL
+// again with the same message ID (Part 4, section 4.1.4). OCPP 1.6 does not
+// allow it (OCPP-J 1.6 section 4.1.4).
+func TestEngine_Repeat(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		answer := rig.receive(t, version.boot).Answer
+
+		written, frames := rig.session.Flush(time.Now())
+		written = written.Written(frames)
+
+		session, err := rig.engine.Repeat(written, rig.read(t, version.boot))
+		ok(t, err)
+
+		_, again := session.Flush(time.Now())
+
+		switch {
+		case version.name == engine.OCPP16:
+			if len(again) != noChange {
+				t.Errorf("answers = %+v, want none", again)
+			}
+		case len(again) != oneChange ||
+			again[first].Frame != string(answer.Frame):
+			t.Errorf("answers = %+v, want %s", again, answer.Frame)
+		default:
+		}
+	})
+}
+
+func TestEngine_Repeat_unknownVersion(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP21)
+	call := rig.read(t, boot2)
+	rig.session.Subprotocol = "ocpp9"
+
+	_, err := rig.engine.Repeat(rig.session, call)
+	wantError(t, err, engine.ErrUnknownVersion)
+}
+
+// The registration status can change while a CALL of the CSMS waits. The station
+// may then no longer get it (OCPP 1.6, section 4.2; OCPP 2.0.1 and 2.1,
+// B02.FR.05).
+func TestEngine_dropsQueuedCalls(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		rig.receive(t, version.boot)
+
+		stop := `[2,"stop-1","RequestStopTransaction",{"transactionId":"T1"}]`
+		if version.name == engine.OCPP16 {
+			stop = `[2,"stop-1","RemoteStopTransaction",{"transactionId":1}]`
+		}
+
+		// The first CALL is in flight, and the others wait behind it.
+		ok(t, rig.send(t, clearCache))
+		rig.queue(t, stop)
+		rig.queue(t, strings.ReplaceAll(clearCache, messageID, cacheID))
+
+		// Without a Decider the new status is Pending.
+		config := memoryConfig(rig.stations)
+		config.Decider16 = nil
+		config.Decider201, config.Decider21 = nil, nil
+		rig.engine = engine.New(config)
+
+		step := rig.receive(t, version.boot)
+		ok(t, step.Fault)
+		wantDropped(t, step, stopID)
+
+		if slices.ContainsFunc(step.Session.Unanswered(),
+			func(call ocppcore.PendingCall) bool {
+				return call.MessageId == stopID
+			}) {
+			t.Errorf("the station can still get %q", stopID)
+		}
+	})
+}
+
+// queue puts a CALL of the CSMS in the outbox, with stopID as its caller.
+func (r *rig) queue(t *testing.T, frame string) {
+	t.Helper()
+
+	call := r.read(t, frame)
+	call.Caller = stopID
+
+	session, err := r.engine.Send(t.Context(), r.session, call)
+	ok(t, err)
+
+	r.session = session
+}
+
+// wantDropped checks that step dropped the CALL messageID first, because the
+// station is not accepted.
+func wantDropped(t *testing.T, step engine.Step, messageID string) {
+	t.Helper()
+
+	if len(step.Dropped) == noChange {
+		t.Fatal("no CALL was dropped")
+	}
+
+	dropped := step.Dropped[first]
+	if dropped.Call.MessageId != messageID ||
+		dropped.Call.Caller != messageID {
+		t.Errorf("Dropped = %+v, want %q", dropped, messageID)
+	}
+
+	wantError(t, dropped.Err, engine.ErrNotAccepted)
+}
+
+// The CSMS triggers no BootNotification.req of a Charge Point that it accepted
+// (OCPP 1.6 errata v4.0, item 3.40).
+func TestEngine_Send_bootTriggered(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP16)
+	rig.receive(t, boot16)
+
+	err := rig.send(t, `[2,"1","TriggerMessage",`+
+		`{"requestedMessage":"BootNotification"}]`)
+	wantError(t, err, engine.ErrAlreadyAccepted)
+	wantError(t, err, dispatch.ErrBootTriggered)
+
+	if errors.Is(err, engine.ErrInvalidCall) {
+		t.Errorf("error = %v, want no invalid CALL", err)
+	}
+}
+
+// currentTime is the time of the answer, not the time when the message arrived
+// (use case B01, G02, and OCPP 1.6 section 6.4).
+func TestEngine_currentTime(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		rig.receive(t, version.boot)
+
+		start := time.Now().Truncate(time.Second)
+
+		step, err := rig.engine.Receive(
+			t.Context(), rig.session, rig.read(t, `[2,"2","Heartbeat",{}]`),
+			start.Add(-time.Hour),
+		)
+		ok(t, err)
+
+		_, text, _ := strings.Cut(string(step.Answer.Payload), `Time":"`)
+		text, _, _ = strings.Cut(text, `"`)
+
+		current, err := time.Parse(time.RFC3339, text)
+		ok(t, err)
+
+		if current.Before(start) {
+			t.Errorf("currentTime = %s, want %s or later", current, start)
+		}
+	})
+}
+
+// A CALL that waits longer than the station does is still answered by the CSMS,
+// so the repeat finds the answer in the outbox once.
+func TestEngine_Repeat_waitingAnswer(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
+
+	session, err := rig.engine.Repeat(rig.session, rig.read(t, boot2))
+	ok(t, err)
+
+	var frames []ocppcore.Outgoing
+
+	_, frames = session.Flush(time.Now())
+	if len(frames) != oneChange {
+		t.Errorf("answers = %+v, want one", frames)
+	}
+}

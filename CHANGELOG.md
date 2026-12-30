@@ -8,6 +8,49 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### ⚠ BREAKING CHANGES
+
+- `registry.Station.ProposeKey` and `ProposeProfile` take the slot of the
+  network profile after the message ID. Use `""` for the password or the profile
+  of the whole station.
+- A `registry.Store` keeps the new fields `NetworkKeys` and `ActiveSlot` of a
+  `Station`, and `Slot` of its open changes. An `ocppcore.SessionStore` keeps
+  the new field `Sent` of a `Session`. `storetest` checks them.
+- The caller of `Engine.Receive` calls `Engine.Repeat` for a message that
+  `SessionStore.Seen` knows, and tells the callers of `Step.Dropped`.
+- `Engine.Send` returns `ErrInvalidCall` for a security profile that is lower
+  than the one of the station. The registry refuses a station that connects with
+  it (A05.FR.07, and A05.FR.09 of OCPP 1.6).
+
+### Features
+
+- The registry keeps one password for each network profile of OCPP 2.1, next to
+  the one of the station (B09.FR.16, B09.FR.18 and B09.FR.27).
+- `Engine.Repeat` and `Session.Repeat` send the answer again to a station of
+  OCPP 2.0.1 or 2.1 that sends a CALL again with the same message ID (Part 4,
+  section 4.1.4).
+- `Step.Dropped` holds the queued CALLs that a station may no longer get after
+  its BootNotification.
+- `MalformedError.AnswerTo` names the CALL of the CSMS that a malformed answer
+  belongs to.
+- `ErrAlreadyAccepted` reports a TriggerMessage.req for a BootNotification.req
+  to a Charge Point that is accepted (OCPP 1.6 errata v4.0, item 3.40).
+
+### Bug Fixes
+
+- A station that got InternalError for a CALL of OCPP 2.0.1 or 2.1 can send it
+  again with the same message ID, and the CSMS handles it.
+- A CALL that waits in the outbox no longer goes out when the registration
+  status changed to one that does not allow it.
+- `currentTime` in the answer to a BootNotification and a Heartbeat is the time
+  of the answer, not the time when the message arrived.
+- A CALL of OCPP 2.0.1 or 2.1 of which only the Payload is malformed gets
+  FormatViolation (Part 4, section 4.3).
+- `Station.Admit` checks each password once for a request. With open profile
+  changes it checked them once for each profile.
+- A connection with one new security profile keeps the open change to a higher
+  one of another network profile.
+
 ### Build System
 
 - CI shows the last diagnostic of a tool also when its output has no line break

@@ -52,6 +52,18 @@ Package [`engine`](../engine) calls these methods for you.
 A second change can follow while the first one is open. When the first one ends,
 the second stays open.
 
+## Passwords of network profiles
+
+In OCPP 2.1 each network profile of a station can have its own password (B09).
+`ProposeKey` takes the slot of the network profile, or an empty slot for the
+password of the station:
+
+- A password of a slot replaces the one of that slot only, once the station
+  connects with it. The station can go back to its other network profiles.
+- A new password of the station clears the one of the slot that the station uses
+  (B09.FR.27).
+- `SetKey` gives the station one password, and ends all the others.
+
 ## Stores
 
 | Store | For |

@@ -16,56 +16,82 @@ var errNoCertificateSubject = fmt.Errorf(
 	ErrInvalidCall,
 )
 
+// errLowerProfile reports a change to a lower security profile. The registry
+// would refuse the station that connects with it: "the CSMS SHALL NOT allow the
+// Charging Station to connect with a lower security profile anymore" (A05.FR.07
+// of OCPP 2.0.1 and 2.1, A05.FR.09 of OCPP 1.6).
+var errLowerProfile = fmt.Errorf(
+	"%w: the security profile is lower than the one of the station",
+	ErrInvalidCall,
+)
+
 // changes keeps the changes of passwords and security profiles that the CSMS
 // sends to the stations of every version, in the station registry.
 type changes struct {
 	stations registry.Store
 }
 
-// proposeKey opens a change of the password.
+// proposeKey opens a change of the password of slot, or of the station when slot
+// is empty.
 func (c changes) proposeKey(
 	ctx context.Context,
-	identity, messageID string,
+	identity, messageID, slot string,
 	hash ocppsecurity.KeyHash,
 ) error {
 	//nolint:wrapcheck // the store names its faults.
 	return c.stations.Update(ctx, identity,
 		func(station registry.Station) registry.Station {
-			return station.ProposeKey(messageID, hash)
+			return station.ProposeKey(messageID, slot, hash)
 		},
 	)
 }
 
-// proposeProfile opens a change to a higher security profile. Another profile
-// opens none: a network profile of OCPP 2.0.1 or 2.1 can hold the one that the
-// station has. It fails with errNoCertificateSubject when no certificate fits
-// the station, and then also ends the change of the password that the same CALL
-// opened.
+// proposeProfile opens a change to a higher security profile. The profile that
+// the station has opens none: a network profile of OCPP 2.0.1 or 2.1 can hold
+// it. It fails with errLowerProfile for a lower profile, and with
+// errNoCertificateSubject when no certificate fits the station. It then also
+// ends every other change that the same CALL opened.
 func (c changes) proposeProfile(
 	ctx context.Context,
-	identity, messageID string,
+	identity, messageID, slot string,
 	profile ocppsecurity.Profile,
 ) error {
-	var refused bool
+	var refused error
 
 	err := c.stations.Update(ctx, identity,
 		func(station registry.Station) registry.Station {
-			refused = !station.HasCertificateSubject() &&
-				profile > station.SecurityProfile &&
-				profile == ocppsecurity.ProfileTLSClientCertificate
-			if refused {
+			refused = checkProfile(station, profile)
+			if refused != nil {
 				return station.Discard(messageID)
 			}
 
-			return station.ProposeProfile(messageID, profile)
+			return station.ProposeProfile(messageID, slot, profile)
 		},
 	)
-	if refused {
-		return errors.Join(errNoCertificateSubject, err)
+	if refused != nil {
+		return errors.Join(refused, err)
 	}
 
 	//nolint:wrapcheck // the store names its faults.
 	return err
+}
+
+// checkProfile returns the reason why the station can never connect with
+// profile, or nil.
+func checkProfile(
+	station registry.Station,
+	profile ocppsecurity.Profile,
+) error {
+	switch {
+	case profile < station.SecurityProfile:
+		return errLowerProfile
+	case profile > station.SecurityProfile &&
+		profile == ocppsecurity.ProfileTLSClientCertificate &&
+		!station.HasCertificateSubject():
+		return errNoCertificateSubject
+	default:
+		return nil
+	}
 }
 
 // accept ends a change that the station accepted.
@@ -80,7 +106,7 @@ func (c changes) accept(
 	)
 }
 
-// discard ends a change that the station refused.
+// discard ends every change of a CALL that the station refused.
 func (c changes) discard(
 	ctx context.Context,
 	identity, messageID string,
@@ -88,6 +114,30 @@ func (c changes) discard(
 	return c.settle(ctx, identity,
 		func(station registry.Station) registry.Station {
 			return station.Discard(messageID)
+		},
+	)
+}
+
+// discardKey ends the change of the password of slot that the station refused.
+func (c changes) discardKey(
+	ctx context.Context,
+	identity, messageID, slot string,
+) error {
+	return c.settle(ctx, identity,
+		func(station registry.Station) registry.Station {
+			return station.DiscardKey(messageID, slot)
+		},
+	)
+}
+
+// discardProfile is discardKey for the security profile.
+func (c changes) discardProfile(
+	ctx context.Context,
+	identity, messageID, slot string,
+) error {
+	return c.settle(ctx, identity,
+		func(station registry.Station) registry.Station {
+			return station.DiscardProfile(messageID, slot)
 		},
 	)
 }

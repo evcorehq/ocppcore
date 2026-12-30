@@ -26,6 +26,7 @@ import (
 const (
 	station      = "CS001"
 	stationLower = "cs001"
+	otherStation = "CS002"
 	// workers is how many goroutines use a store at once.
 	workers = 8
 	// oneWinner is how many of them may win.

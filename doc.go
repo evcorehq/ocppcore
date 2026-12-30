@@ -49,8 +49,9 @@
 // Session, so it is saved with it.
 //
 // An answer stays in the outbox until the caller reports with
-// [Session.Written] that it wrote it. [Session.Cancel] takes back a queued
-// CALL that nobody waits for any more.
+// [Session.Written] that it wrote it. [Session.Repeat] puts a written answer in
+// the outbox again, for a station that sends its CALL again. [Session.Cancel]
+// takes back a queued CALL that nobody waits for any more.
 //
 // # Timeouts
 //
