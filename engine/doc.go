@@ -35,7 +35,8 @@
 //     [ocppcore.Session.Written] returns.
 //
 // A CALL of the CSMS takes the same steps, with [Engine.Send] in place of
-// Engine.Receive.
+// Engine.Receive. For a CALL that never went out, the caller calls
+// [Engine.Discard] once the session without the CALL is saved.
 //
 // # A connection request of a station
 //

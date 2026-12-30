@@ -162,10 +162,7 @@ func TestEngine_dropsQueuedCalls(t *testing.T) {
 		rig.queue(t, strings.ReplaceAll(clearCache, messageID, cacheID))
 
 		// Without a Decider the new status is Pending.
-		config := memoryConfig(rig.stations)
-		config.Decider16 = nil
-		config.Decider201, config.Decider21 = nil, nil
-		rig.engine = engine.New(config)
+		rig.stopDeciding()
 
 		step := rig.receive(t, version.boot)
 		ok(t, step.Fault)

@@ -20,6 +20,15 @@ with the section names of Conventional Changelog. The project follows
 - A `registry.KeyChange` with the zero hash says that a network profile has no
   password any more. A database must store and return it; package `storetest`
   checks that.
+- The stores of the versions keep the new type `Instruction` of a station in
+  status Pending, with all of its fields. The `storetest` packages of `ocpp16`,
+  `ocpp201` and `ocpp21` check that.
+
+### Features
+
+- `engine.Engine.Discard` ends the change of a password or a security profile
+  for a CALL that never went out. Before, the CSMS went on taking a password
+  that the station never got.
 
 ### Bug Fixes
 
@@ -37,6 +46,9 @@ with the section names of Conventional Changelog. The project follows
 - A Charge Point of OCPP 1.6 with the status Pending or Rejected gets
   SecurityError for a message that it may not send (OCPP-J errata v1.0, item
   3.8).
+- A station with the status Pending may send a triggered message only after it
+  accepted the CALL that asks for it (OCPP 1.6 sections 4.2 and 5.17; OCPP 2.0.1
+  and 2.1, B02.FR.09 and F06.FR.04). An answer after the timeout counts too.
 
 ### Build System
 

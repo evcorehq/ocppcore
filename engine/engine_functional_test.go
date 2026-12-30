@@ -169,6 +169,15 @@ func newRig(t *testing.T, subprotocol string) rig {
 	}
 }
 
+// stopDeciding gives the Engine new stores and no Decider. The station then
+// gets the status Pending for its next BootNotification.
+func (r *rig) stopDeciding() {
+	config := memoryConfig(r.stations)
+	config.Decider16 = nil
+	config.Decider201, config.Decider21 = nil, nil
+	r.engine = engine.New(config)
+}
+
 func ok(t *testing.T, err error) {
 	t.Helper()
 
@@ -566,6 +575,27 @@ func TestEngine_password(t *testing.T) {
 	})
 }
 
+// A password that never went out to the station opens nothing for good.
+func TestEngine_Discard(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		rig.receive(t, version.boot)
+		ok(t, rig.send(t, fmt.Sprintf(version.setKey, version.key)))
+		rig.wantPasswords(t, oldPassword, newPassword)
+
+		ok(t, rig.engine.Discard(t.Context(), station, "other"))
+		rig.wantPasswords(t, oldPassword, newPassword)
+
+		ok(t, rig.engine.Discard(t.Context(), station, messageID))
+		rig.wantPasswords(t, oldPassword)
+
+		ok(t, rig.engine.Discard(t.Context(), "CS002", messageID))
+	})
+}
+
 // A change of the profile stays open until the station connects with it. No
 // station gets profile 3 before the CSMS knows its certificate.
 func TestEngine_securityProfile(t *testing.T) {
@@ -819,12 +849,7 @@ func TestEngine_Send_notAccepted(t *testing.T) {
 
 	for _, version := range protocols() {
 		rig := newRig(t, version.name)
-		config := memoryConfig(rig.stations)
-		config.Decider16 = nil
-		config.Decider201, config.Decider21 = nil, nil
-		rig.engine = engine.New(config)
-
-		// Without a Decider the status is Pending.
+		rig.stopDeciding()
 		rig.receive(t, version.boot)
 
 		stop := `[2,"1","RequestStopTransaction",{"transactionId":"T1"}]`

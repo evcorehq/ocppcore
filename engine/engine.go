@@ -86,6 +86,7 @@ type Config struct {
 // when the stores and the Deciders are. Use [New], which costs little.
 type Engine struct {
 	versions map[string]version
+	changes  changes
 }
 
 // version is one OCPP version. Each method gets messages that its own read
@@ -119,7 +120,8 @@ type version interface {
 	allowed(ctx context.Context, identity string, call Message) error
 	// opens notes what a CALL of the CSMS changes.
 	opens(ctx context.Context, identity string, call Message) error
-	// answered notes what the answer to a CALL of the CSMS changes.
+	// answered notes what the answer to a CALL of the CSMS changes. The call
+	// is the zero PendingCall when the session does not know it any more.
 	answered(
 		ctx context.Context,
 		identity string,
@@ -158,7 +160,7 @@ func New(config Config) *Engine {
 		versions[OCPP21] = newVersion21(config, stations)
 	}
 
-	return &Engine{versions: versions}
+	return &Engine{versions: versions, changes: stations}
 }
 
 // Subprotocols returns the WebSocket subprotocols of the versions that the
@@ -207,8 +209,9 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //
 //   - A CALL gets its CALLRESULT or CALLERROR, which goes in the outbox.
 //   - A CALLRESULT or CALLERROR ends the CALL of the CSMS that it answers. An
-//     answer to no CALL in flight, such as a late one, changes nothing
-//     (OCPP-J section 4.1.4).
+//     answer to no CALL in flight, such as a late one, ends none (OCPP-J
+//     section 4.1.4). It counts only for a pending station: a late answer that
+//     accepts a trigger still lets the station send the triggered message.
 //   - A SEND of OCPP 2.1 goes to its handler, and gets no answer.
 //   - A CALLRESULTERROR of OCPP 2.1 gives a Step with the Fault
 //     [ErrResultRefused].
@@ -361,10 +364,10 @@ func refreshed(served repeater, frame string) (string, error) {
 //
 // The change opens before the caller saves the Session: when the station got
 // the CALL and the registry did not know the new password, the station could
-// not connect again. So a change can stay open for a CALL that never went out,
-// because the save failed or [ocppcore.Session.Cancel] took it back. It harms
-// no station. To end it, call [registry.Station.Discard] with the message ID,
-// but only after the Session without the CALL is saved.
+// not connect again. So a change is open for a CALL that never goes out, for
+// example because [ocppcore.Session.Cancel] took it back. Call
+// [Engine.Discard] for such a CALL. Otherwise the CSMS goes on taking a
+// password that the station never got.
 //
 // Give each CALL a message ID that no other CALL to the station has, also not
 // one on an earlier connection. The registry tells the changes apart by it.
@@ -401,6 +404,21 @@ func (e *Engine) Send(
 	}
 
 	return queued, nil
+}
+
+// Discard ends the change of the password or of the security profile that
+// [Engine.Send] opened for the CALL messageID. Call it for each CALL that never
+// went out: the save of the Session failed, [ocppcore.Session.Cancel] took the
+// CALL back, it is in [Step.Dropped], or it was queued when the connection
+// closed. For a CALL that changes no credentials it does nothing.
+//
+// Call it only after the Session without the CALL is saved, and never for a
+// CALL that went out without an answer: the station may have the new password.
+func (e *Engine) Discard(
+	ctx context.Context,
+	identity, messageID string,
+) error {
+	return e.changes.discard(ctx, identity, messageID)
 }
 
 // refuseEmptyID returns the error for a message with an empty message ID, which
@@ -543,7 +561,15 @@ func receiveAnswer(
 ) (Step, error) {
 	session, call, err := session.Resolve(answer.ID)
 	if errors.Is(err, ocppcore.ErrNoPendingCall) {
-		// No CALL waits for it: the frame is dropped (OCPP-J section 4.1.4).
+		// No CALL waits for it (OCPP-J section 4.1.4). It can still accept a
+		// trigger that timed out.
+		err = served.answered(
+			ctx, session.Identity, ocppcore.PendingCall{}, answer,
+		)
+		if err != nil {
+			return Step{}, fmt.Errorf(wrapEngine, err)
+		}
+
 		return unchanged(session, nil), nil
 	}
 
