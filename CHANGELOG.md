@@ -33,8 +33,7 @@ with the section names of Conventional Changelog. The project follows
   both after a new password of SecurityCtrlr. Before, the registry could end the
   one that the station still used (B09.FR.18, B09.FR.27).
 - A SetNetworkProfile of OCPP 2.1 without a password ends the old password of
-  its slot, once the station connects with the one of SecurityCtrlr (B09.FR.01,
-  B09.FR.16).
+  its slot, once the station accepts it (B09.FR.01, B09.FR.16).
 - A Charge Point of OCPP 1.6 with the status Pending or Rejected gets
   SecurityError for a message that it may not send (OCPP-J errata v1.0, item
   3.8).

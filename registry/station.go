@@ -242,8 +242,8 @@ func (s Station) SetCertificateSubject(
 //
 // The zero hash takes the password of the slot away: the station uses the one
 // of the whole station there from now on (OCPP 2.1, B09.FR.16). The change ends
-// when the station connects with that one. ProposeKey opens no such change for
-// a slot without a password.
+// when the station accepts it. ProposeKey opens no such change for a slot
+// without a password.
 func (s Station) ProposeKey(
 	messageID, slot string,
 	key ocppsecurity.KeyHash,
@@ -288,14 +288,18 @@ func (s Station) ProposeProfile(
 // when it got the CALL: the station clears it (OCPP 2.1, B09.FR.27). A later
 // change of the password stays open: the station has not answered it.
 //
+// It also ends the password of a network profile that the CALL takes away: the
+// station has stored the profile without it (OCPP 2.1, B09.FR.01).
+//
 // The other changes stay open until the station connects with the new value.
 // The station goes back to the old profile when it cannot use the new one
 // (A05.FR.08), and it uses the password of a network profile only with that
 // profile (OCPP 2.1, B09.FR.18). Accept changes nothing when the CALL carried
-// no password for the station.
+// neither.
 func (s Station) Accept(messageID string) Station {
 	index := slices.IndexFunc(s.KeyChanges, func(change KeyChange) bool {
-		return change.MessageID == messageID && change.Slot == ""
+		return change.MessageID == messageID &&
+			(change.Slot == "" || change.Key == noKey)
 	})
 	if index < first {
 		return s
@@ -377,21 +381,6 @@ func (s Station) applyKey(index int) Station {
 	return s
 }
 
-// endSlotKeys ends the password of each network profile that has none any more,
-// after the station connected with the password of the whole station.
-func (s Station) endSlotKeys() Station {
-	for {
-		index := slices.IndexFunc(s.KeyChanges, func(change KeyChange) bool {
-			return change.Slot != "" && change.Key == noKey
-		})
-		if index < first {
-			return s
-		}
-
-		s = s.applyKey(index)
-	}
-}
-
 // hasSlotKey reports whether the network profile in slot has a password, or can
 // get one from an open change.
 func (s Station) hasSlotKey(slot string) bool {
@@ -456,7 +445,7 @@ func (s Station) checkPassword(request Request) (Station, bool) {
 	}
 
 	if matches(s.Key) {
-		return s.endSlotKeys().use("", matches), true
+		return s.use("", matches), true
 	}
 
 	for index, change := range slices.Backward(s.KeyChanges) {

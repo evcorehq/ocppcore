@@ -160,8 +160,9 @@ func TestStation_DiscardSlot(t *testing.T) {
 
 // A SetNetworkProfile without a password takes the password of the slot away
 // (OCPP 2.1, B09.FR.01 and B09.FR.16). The old one ends when the station
-// connects with the password of the whole station, so a station that did not
-// get the CALL can still connect.
+// accepts the CALL. A connection with the password of the whole station proves
+// nothing: it can come through another network profile, before the station gets
+// the CALL.
 func TestStation_EndNetworkKey(t *testing.T) {
 	t.Parallel()
 
@@ -177,7 +178,11 @@ func TestStation_EndNetworkKey(t *testing.T) {
 		plain(one.header))
 
 	station = admit(t, station, plain(own.header))
+	admit(t, station, plain(one.header))
+
+	station = station.Accept(thirdChange)
 	refuse(t, station, plain(one.header))
+	admit(t, station, plain(own.header))
 	admit(t, station, plain(two.header))
 }
 
