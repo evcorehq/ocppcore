@@ -31,8 +31,8 @@ type changes struct {
 	stations registry.Store
 }
 
-// proposeKey opens a change of the password of slot, or of the station when slot
-// is empty.
+// proposeKey opens a change of the password of slot, or of the station when
+// slot is empty.
 func (c changes) proposeKey(
 	ctx context.Context,
 	identity, messageID, slot string,

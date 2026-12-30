@@ -594,9 +594,9 @@ func TestEngine_securityProfile(t *testing.T) {
 }
 
 // A CALL with the security profile that the station has opens no change: a
-// network profile of OCPP 2.0.1 and 2.1 can hold it. A CALL with a lower one does
-// not go out, because the station could not connect with it (A05.FR.07, and
-// A05.FR.09 of OCPP 1.6).
+// network profile of OCPP 2.0.1 and 2.1 can hold it. A CALL with a lower one
+// does not go out, because the station could not connect with it (A05.FR.07,
+// and A05.FR.09 of OCPP 1.6).
 func TestEngine_noHigherSecurityProfile(t *testing.T) {
 	t.Parallel()
 
