@@ -46,8 +46,11 @@ func TestMemory_SharesNoList(t *testing.T) {
 		}
 	}
 
+	hash, err := ocppsecurity.HashBasicAuthPassword("a-password-of-the-test")
+	noError(err)
+
 	given := registry.New(memoryStation).
-		ProposeKey(kept, "", ocppsecurity.KeyHash{}).
+		ProposeKey(kept, "", hash).
 		ProposeProfile(kept, "", ocppsecurity.ProfileBasic)
 	noError(store.Create(t.Context(), given))
 	spoil(given)

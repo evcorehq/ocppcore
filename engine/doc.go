@@ -20,11 +20,13 @@
 // same time. Then it takes these steps:
 //
 //  1. [Engine.Read] parses the frame. For a [*MalformedError] the caller
-//     writes its Reply to the wire and is done. It drops a frame that gives
-//     [ErrIgnored].
+//     writes its Reply to the wire. When AnswerTo names a CALL of the CSMS, it
+//     also ends that CALL with [ocppcore.Session.Resolve]. It drops a frame
+//     that gives [ErrIgnored].
 //  2. It loads the session, and drops the CALLs that timed out with
 //     [ocppcore.Session.Expire].
-//  3. [Engine.Receive] handles the message, and returns a [Step]. The caller
+//  3. [Engine.Receive] handles the message, and returns a [Step]. Step.Dropped
+//     names the CALLs of the CSMS that no longer go out. The caller
 //     calls [Engine.Repeat] in its place for a CALL or SEND that
 //     [ocppcore.SessionStore.Seen] knows, because it was delivered before.
 //  4. It takes the frames that may go out with [ocppcore.Session.Flush], and

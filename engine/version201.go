@@ -24,7 +24,7 @@ type version201 struct {
 	changes changes
 }
 
-var _ version = version201{
+var _ repeater = version201{
 	store: nil, decider: nil, changes: changes{stations: nil},
 }
 
@@ -146,11 +146,17 @@ func (version201) take(
 	return ErrNotRead
 }
 
-// retries implements version: "The message ID for a retried message (e.g. when
-// no response was received within timeout) MAY be identical to the message ID
-// of the original message" (Part 4, section 4.1.4).
-func (version201) retries() bool {
-	return true
+// result implements repeater.
+func (version201) result(
+	messageID string,
+	payload json.RawMessage,
+) ([]byte, error) {
+	id, err := ocpp201j.NewMessageId(messageID)
+	if err != nil {
+		return nil, fmt.Errorf(wrapEngine, err)
+	}
+
+	return encode201(ocpp201j.NewCallResult(id, payload))
 }
 
 // allowed implements version.
@@ -225,8 +231,9 @@ func (v version201) dispatcher(receivedAt time.Time) *dispatch.Dispatcher {
 	})
 }
 
-// checkBoot checks the serialNumber of a BootNotificationRequest. The field
-// is optional, and an absent one is not wrong.
+// checkBoot checks the serialNumber of a BootNotificationRequest. The field is
+// optional, but in security profile 3 an absent one does not equal the one of
+// the certificate (B01.FR.12).
 func (v version201) checkBoot(
 	ctx context.Context,
 	identity string,
@@ -243,12 +250,14 @@ func (v version201) checkBoot(
 		return nil //nolint:nilerr // the Dispatcher answers a bad payload.
 	}
 
+	reported := noSerialNumber
+
 	serialNumber := request.ChargingStation().SerialNumber()
-	if serialNumber == nil {
-		return nil
+	if serialNumber != nil {
+		reported = serialNumber.Value()
 	}
 
-	return v.changes.checkSerialNumber(ctx, identity, serialNumber.Value())
+	return v.changes.checkSerialNumber(ctx, identity, reported)
 }
 
 // answerTo201 returns the message ID of the CALL that a malformed CALLRESULT or

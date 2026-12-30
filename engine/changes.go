@@ -157,10 +157,15 @@ func (c changes) settle(
 	return err
 }
 
+// noSerialNumber stands for the serialNumber of a BootNotificationRequest that
+// has none.
+const noSerialNumber = ""
+
 // checkSerialNumber returns ErrWrongSerialNumber when a station in security
-// profile 3 reports another serialNumber than the one of its certificate
-// (OCPP 2.0.1 and 2.1, B01.FR.11). The certificate matched the subject in the
-// registry when the station connected, so the subject tells its commonName.
+// profile 3 reports no serialNumber, or another one than its certificate (OCPP
+// 2.0.1 and 2.1, B01.FR.11 and B01.FR.12). The certificate matched the subject
+// in the registry when the station connected, so the subject tells its
+// commonName.
 func (c changes) checkSerialNumber(
 	ctx context.Context,
 	identity, serialNumber string,
@@ -171,7 +176,8 @@ func (c changes) checkSerialNumber(
 	}
 
 	if station.SecurityProfile == ocppsecurity.ProfileTLSClientCertificate &&
-		serialNumber != station.CertificateSubject.SerialNumber {
+		(serialNumber == noSerialNumber ||
+			serialNumber != station.CertificateSubject.SerialNumber) {
 		return ErrWrongSerialNumber
 	}
 

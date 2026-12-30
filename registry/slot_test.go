@@ -158,28 +158,103 @@ func TestStation_DiscardSlot(t *testing.T) {
 	}
 }
 
+// A SetNetworkProfile without a password takes the password of the slot away
+// (OCPP 2.1, B09.FR.01 and B09.FR.16). The old one ends when the station
+// connects with the password of the whole station, so a station that did not
+// get the CALL can still connect.
+func TestStation_EndNetworkKey(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange = "change-3"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+	station := twoSlots(t, own, one, two).
+		ProposeKey(thirdChange, firstSlot, noKey)
+
+	admit(t, station, plain(one.header))
+	admit(t, admit(t, station.Discard(thirdChange), plain(own.header)),
+		plain(one.header))
+
+	station = admit(t, station, plain(own.header))
+	refuse(t, station, plain(one.header))
+	admit(t, station, plain(two.header))
+}
+
+// A slot without a password loses none, so there is no change to keep.
+func TestStation_EndNoNetworkKey(t *testing.T) {
+	t.Parallel()
+
+	station := onProfile(ocppsecurity.ProfileBasic, newPassword(t, oldText))
+
+	for _, slot := range []string{"", firstSlot} {
+		if !station.ProposeKey(firstChange, slot, noKey).Equal(station) {
+			t.Errorf("slot %q: got a change, want none", slot)
+		}
+	}
+}
+
+// Two network profiles have the same password, and nobody can tell which one
+// the station uses. So a new password of the station ends neither: a station
+// that kept it must connect (OCPP 2.1, B09.FR.18 and B09.FR.27).
+func TestStation_SamePasswordInTwoSlots(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange, fourthChange = "change-3", "change-4"
+
+	own, shared := newPassword(t, oldText), newPassword(t, newText)
+	next, replaced := newPassword(t, nextText), newPassword(t, otherText)
+
+	station := admit(t, twoSlots(t, own, shared, shared), plain(shared.header))
+	station = station.ProposeKey(thirdChange, "", next.hash).
+		Accept(thirdChange)
+	station = admit(t, station, plain(next.header)).
+		ProposeKey(fourthChange, firstSlot, replaced.hash)
+	station = admit(t, station, plain(replaced.header))
+
+	admit(t, station, plain(shared.header))
+}
+
+// A station that uses the new password of one slot keeps the open change of
+// another slot.
+func TestStation_KeyOfOtherSlotStaysOpen(t *testing.T) {
+	t.Parallel()
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+	station := onProfile(ocppsecurity.ProfileBasic, own).
+		ProposeKey(firstChange, firstSlot, one.hash).
+		ProposeKey(secondChange, secondSlot, two.hash)
+
+	admit(t, admit(t, station, plain(two.header)), plain(one.header))
+}
+
 // The station connected with the lower of two open profiles. The higher one of
 // another network profile stays open: the station can still go there.
 func TestStation_HigherProfileOfOtherSlot(t *testing.T) {
 	t.Parallel()
 
 	own := newPassword(t, oldText)
-	station := onProfile(ocppsecurity.ProfileBasic, own).
-		SetCertificateSubject(subject()).
-		ProposeProfile(
-			firstChange, firstSlot,
-			ocppsecurity.ProfileTLSClientCertificate,
-		).
-		ProposeProfile(
-			secondChange, secondSlot, ocppsecurity.ProfileTLSBasic,
-		)
 
-	station = admit(t, station, overTLS(own.header))
-	if len(station.ProfileChanges) != oneChange {
-		t.Errorf("open profiles = %+v, want one", station.ProfileChanges)
+	// A change of OCPP 2.0.1 names no slot.
+	for _, slots := range [][]string{{firstSlot, secondSlot}, {"", ""}} {
+		station := onProfile(ocppsecurity.ProfileBasic, own).
+			SetCertificateSubject(subject()).
+			ProposeProfile(
+				firstChange, slots[first],
+				ocppsecurity.ProfileTLSClientCertificate,
+			).
+			ProposeProfile(
+				secondChange, slots[next], ocppsecurity.ProfileTLSBasic,
+			)
+
+		station = admit(t, station, overTLS(own.header))
+		if len(station.ProfileChanges) != oneChange {
+			t.Errorf("open profiles = %+v, want one", station.ProfileChanges)
+		}
+
+		admit(t, station, withCertificate(t, subject().SerialNumber))
 	}
-
-	admit(t, station, withCertificate(t, subject().SerialNumber))
 }
 
 // Many open changes of one slot do not push out the change of another.

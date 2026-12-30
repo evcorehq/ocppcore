@@ -8,6 +8,37 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### BREAKING CHANGES
+
+- `engine.Engine.Send` refuses a CALL with a missing or wrong field, and a
+  message that the CSMS does not send, with `ErrInvalidCall`. For OCPP 1.6 it
+  also checks the connector and the transaction of a charging profile (sections
+  3.13.1 and 5.16).
+- A BootNotificationRequest without a `serialNumber` gives
+  `ErrWrongSerialNumber` for a station with security profile 3. The caller
+  closes the connection (OCPP 2.0.1 and 2.1, B01.FR.11 and B01.FR.12).
+- A `registry.KeyChange` with the zero hash says that a network profile has no
+  password any more. A database must store and return it; package `storetest`
+  checks that.
+
+### Bug Fixes
+
+- The answer to a repeated BootNotification or Heartbeat of OCPP 2.0.1 and 2.1
+  has the current time. Before, it had the time of the first answer, and the
+  station set its clock by it (G02.FR.03).
+- A station of OCPP 2.0.1 that connected with a lower one of two new security
+  profiles can still connect with the higher one of another network profile
+  (B10.FR.03).
+- A station of OCPP 2.1 with the same password in two network profiles keeps
+  both after a new password of SecurityCtrlr. Before, the registry could end the
+  one that the station still used (B09.FR.18, B09.FR.27).
+- A SetNetworkProfile of OCPP 2.1 without a password ends the old password of
+  its slot, once the station connects with the one of SecurityCtrlr (B09.FR.01,
+  B09.FR.16).
+- A Charge Point of OCPP 1.6 with the status Pending or Rejected gets
+  SecurityError for a message that it may not send (OCPP-J errata v1.0, item
+  3.8).
+
 ### Build System
 
 - CI keeps the Go modules and the compiled code between runs, and skips its jobs
