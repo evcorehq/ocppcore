@@ -8,7 +8,7 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
-### BREAKING CHANGES
+### ⚠ BREAKING CHANGES
 
 - `engine.Engine.Send` refuses a CALL with a missing or wrong field, and a
   message that the CSMS does not send, with `ErrInvalidCall`. For OCPP 1.6 it
@@ -47,8 +47,9 @@ with the section names of Conventional Changelog. The project follows
   SecurityError for a message that it may not send (OCPP-J errata v1.0, item
   3.8).
 - A station with the status Pending may send a triggered message only after it
-  accepted the CALL that asks for it (OCPP 1.6 sections 4.2 and 5.17; OCPP 2.0.1
-  and 2.1, B02.FR.09 and F06.FR.04). An answer after the timeout counts too.
+  accepted the CALL that asks for it, and only for the same connector or report
+  (OCPP 1.6 sections 4.2 and 5.17; OCPP 2.0.1 and 2.1, B02.FR.09 and F06.FR.04).
+  An answer after the timeout counts too.
 
 ### Build System
 
