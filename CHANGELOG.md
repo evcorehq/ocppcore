@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-30
+
 ### ⚠ BREAKING CHANGES
 
 - `registry.Station.ProposeKey` and `ProposeProfile` take the slot of the
