@@ -14,9 +14,6 @@ with the section names of Conventional Changelog. The project follows
   message that the CSMS does not send, with `ErrInvalidCall`. For OCPP 1.6 it
   also checks the connector and the transaction of a charging profile (sections
   3.13.1 and 5.16).
-- A BootNotificationRequest without a `serialNumber` gives
-  `ErrWrongSerialNumber` for a station with security profile 3. The caller
-  closes the connection (OCPP 2.0.1 and 2.1, B01.FR.11 and B01.FR.12).
 - A `registry.KeyChange` with the zero hash says that a network profile has no
   password any more. A database must store and return it; package `storetest`
   checks that.
@@ -28,10 +25,25 @@ with the section names of Conventional Changelog. The project follows
 
 - `engine.Engine.Discard` ends the change of a password or a security profile
   for a CALL that never went out. Before, the CSMS went on taking a password
-  that the station never got.
+  that the station never got. It also ends the permission of a trigger that
+  never went out.
+- `engine.Engine.Read` returns the normal message in a signed CALL or SEND of
+  OCPP 2.0.1 and 2.1 ("it SHALL extract the encapsulated normal message", Part
+  4, section 7.2). `Frame` stays the signed one. Before, a signed message of the
+  station got NotImplemented, and a signed CALL of the CSMS went round the
+  rules.
 
 ### Bug Fixes
 
+- A late answer to a CALL with a new password ends the change: with Accepted,
+  the old password is no longer right (A01.FR.03). Before, both passwords stayed
+  right until the station connected again.
+- A message that a trigger asked for is taken in status Pending also when the
+  CALL went out before the CSMS answered Pending (B02.FR.09).
+- A station of OCPP 2.0.1 with more than four network profiles can connect with
+  the security profile of each (B10.FR.03).
+- A password that two network profiles share no longer ends the old password of
+  one of them when its CALL got lost (OCPP 2.1, B09.FR.18).
 - The answer to a repeated BootNotification or Heartbeat of OCPP 2.0.1 and 2.1
   has the current time. Before, it had the time of the first answer, and the
   station set its clock by it (G02.FR.03).

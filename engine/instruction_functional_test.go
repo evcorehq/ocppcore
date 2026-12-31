@@ -11,6 +11,9 @@ import (
 )
 
 const (
+	triggerID   = "trigger-1"
+	afterAnswer = "after the answer"
+
 	trigger = `[2,"trigger-1","TriggerMessage",` +
 		`{"requestedMessage":"Heartbeat"}]`
 	triggered = `[3,"trigger-1",{"status":"Accepted"}]`
@@ -48,13 +51,13 @@ func TestEngine_trigger(t *testing.T) {
 		rig.beat(t, "before the answer", engine.KindCallError)
 
 		rig.receive(t, triggered)
-		rig.beat(t, "after the answer", engine.KindCallResult)
+		rig.beat(t, afterAnswer, engine.KindCallResult)
 		rig.beat(t, "a second time", engine.KindCallError)
 
-		again := strings.ReplaceAll(trigger, "trigger-1", "trigger-2")
+		again := strings.ReplaceAll(trigger, triggerID, "trigger-2")
 
 		ok(t, rig.send(t, again))
-		rig.receive(t, strings.ReplaceAll(refused, "trigger-1", "trigger-2"))
+		rig.receive(t, strings.ReplaceAll(refused, triggerID, "trigger-2"))
 		rig.beat(t, "after the refusal", engine.KindCallError)
 	})
 }
@@ -70,13 +73,53 @@ func TestEngine_triggerAcceptedLate(t *testing.T) {
 		rig.receive(t, version.boot)
 		ok(t, rig.send(t, trigger))
 
-		// The longest wait of the session is over.
-		rig.session, _ = rig.session.Expire(time.Now().Add(callTimeout))
-		if !rig.session.ToStation.IsZero() {
-			t.Fatal("the CALL is still in flight")
-		}
-
+		rig.timeout(t)
 		rig.receive(t, triggered)
 		rig.beat(t, "after the late answer", engine.KindCallResult)
+	})
+}
+
+// timeout ends the longest wait of the session.
+func (r *rig) timeout(t *testing.T) {
+	t.Helper()
+
+	r.session, _ = r.session.Expire(time.Now().Add(callTimeout))
+	if !r.session.ToStation.IsZero() {
+		t.Fatal("the CALL is still in flight")
+	}
+}
+
+// The CSMS answered Pending after the trigger went out. The station may still
+// send the message of the trigger (B02.FR.09).
+func TestEngine_triggerBeforePending(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+		rig.stopDeciding()
+
+		ok(t, rig.send(t, trigger))
+		rig.receive(t, version.boot)
+		rig.receive(t, triggered)
+		rig.beat(t, afterAnswer, engine.KindCallResult)
+		rig.beat(t, "a second time", engine.KindCallError)
+	})
+}
+
+// No answer can belong to a trigger that never went out, so none lets the
+// station send the message.
+func TestEngine_Discard_trigger(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+		rig.stopDeciding()
+
+		rig.receive(t, version.boot)
+		ok(t, rig.send(t, trigger))
+		rig.timeout(t)
+		ok(t, rig.engine.Discard(t.Context(), station, triggerID))
+		rig.receive(t, triggered)
+		rig.beat(t, afterAnswer, engine.KindCallError)
 	})
 }

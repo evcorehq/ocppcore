@@ -178,6 +178,17 @@ func (v version16) opens(
 	return err
 }
 
+// discard implements version.
+func (v version16) discard(
+	ctx context.Context,
+	identity, messageID string,
+) error {
+	//nolint:wrapcheck // the Dispatcher names its faults.
+	return v.dispatcher(time.Time{}).Discard(
+		ctx, chargepoint.Identity(identity), messageID,
+	)
+}
+
 // answered implements version.
 func (v version16) answered(
 	ctx context.Context,
@@ -190,9 +201,14 @@ func (v version16) answered(
 		return ErrNotRead
 	}
 
+	action := ocpp16j.Action(call.Action)
+	if call.Action == unknownAction {
+		// Only the CALL with a new password has a change to end.
+		action = ocpp16j.ActionChangeConfiguration
+	}
+
 	err := credentials.Answered(credentials16(v))(
-		ctx, chargepoint.Identity(identity), ocpp16j.Action(call.Action),
-		call.MessageId, message,
+		ctx, chargepoint.Identity(identity), action, call.MessageId, message,
 	)
 	if err != nil {
 		return err

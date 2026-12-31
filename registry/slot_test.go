@@ -220,6 +220,94 @@ func TestStation_SamePasswordInTwoSlots(t *testing.T) {
 	admit(t, station, plain(shared.header))
 }
 
+// The new password of a slot, or of the whole station, is also the one of
+// another slot. A station that connects with it does not show that it got the
+// change, so the old password stays right (OCPP 2.1, B09.FR.16 and B09.FR.18).
+func TestStation_NewPasswordOfOtherSlot(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange = "change-3"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+	base := admit(t, twoSlots(t, own, one, two), plain(own.header))
+
+	for slot, old := range map[string]password{"": own, secondSlot: two} {
+		station := base.ProposeKey(thirdChange, slot, one.hash)
+		station = admit(t, station, plain(one.header))
+		admit(t, station, plain(old.header))
+	}
+}
+
+// Two open changes have the same password. Nobody can tell which one the
+// station got, so both stay open.
+func TestStation_SameNewPassword(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange, fourthChange = "change-3", "change-4"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two, shared := newPassword(t, otherText), newPassword(t, nextText)
+
+	for _, slot := range []string{"", firstSlot} {
+		station := twoSlots(t, own, one, two).
+			ProposeKey(thirdChange, slot, shared.hash).
+			ProposeKey(fourthChange, secondSlot, shared.hash)
+
+		station = admit(t, station, plain(shared.header))
+		if station.ActiveSlot != "" {
+			t.Errorf("active slot = %q, want none", station.ActiveSlot)
+		}
+
+		for _, old := range []password{own, one, two} {
+			admit(t, station, plain(old.header))
+		}
+	}
+}
+
+// A new password that was sent twice for one slot counts as one.
+func TestStation_NewPasswordSentTwice(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange = "change-3"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	station := onProfile(ocppsecurity.ProfileBasic, own).
+		ProposeKey(firstChange, firstSlot, one.hash).
+		ProposeKey(thirdChange, firstSlot, one.hash)
+
+	station = admit(t, station, plain(one.header))
+	if len(station.KeyChanges) != none || station.ActiveSlot != firstSlot {
+		t.Errorf("station = %+v, want no open change and slot 1", station)
+	}
+}
+
+// A station of OCPP 2.0.1 can go to each network profile that it has
+// (B10.FR.03). More changes than the limit do not end the only one to a
+// security profile.
+func TestStation_ProfileOfManyNetworkProfiles(t *testing.T) {
+	t.Parallel()
+
+	station := onProfile(ocppsecurity.ProfileBasic, newPassword(t, oldText)).
+		SetCertificateSubject(subject()).
+		ProposeProfile(
+			firstChange, "", ocppsecurity.ProfileTLSClientCertificate,
+		)
+
+	for change := range maxChanges + maxChanges {
+		station = station.ProposeProfile(
+			strconv.Itoa(change), "", ocppsecurity.ProfileTLSBasic,
+		)
+	}
+
+	if len(station.ProfileChanges) != maxChanges {
+		t.Errorf("open changes = %d, want %d",
+			len(station.ProfileChanges), maxChanges)
+	}
+
+	admit(t, station, withCertificate(t, subject().SerialNumber))
+}
+
 // A station that uses the new password of one slot keeps the open change of
 // another slot.
 func TestStation_KeyOfOtherSlotStaysOpen(t *testing.T) {

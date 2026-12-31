@@ -57,8 +57,29 @@ func (version201) read(frame []byte) (Message, error) {
 			AnswerTo: answerTo201(err),
 		}
 	default:
-		return message201(parsed, frame), nil
+		return message201(normal201(parsed), frame), nil
 	}
+}
+
+// normal201 returns the message in a signed one: "When a Charging Station or
+// CSMS receives a signed message, it SHALL extract the encapsulated normal
+// message. It SHALL process it normally" (Part 4, section 7.2). Any other
+// message stays as it is, also a signed one that holds none: the Dispatcher
+// refuses that.
+//
+//nolint:ireturn // the message is one of several types.
+func normal201(message ocpp201j.Message) ocpp201j.Message {
+	call, ok := message.(ocpp201j.Call)
+	if !ok {
+		return message
+	}
+
+	extracted, _, err := ocpp201j.ExtractSigned(call)
+	if err != nil {
+		return message
+	}
+
+	return extracted
 }
 
 // unreadable implements version, with the message ID "-1" (Part 4, section
@@ -202,6 +223,20 @@ func (v version201) opens(
 	return err
 }
 
+// discard implements version.
+func (v version201) discard(
+	ctx context.Context,
+	identity, messageID string,
+) error {
+	station, err := ocpp201j.NewChargingStationIdentity(identity)
+	if err != nil {
+		return nil //nolint:nilerr // no station of this version has it.
+	}
+
+	//nolint:wrapcheck // the Dispatcher names its faults.
+	return v.dispatcher(time.Time{}).Discard(ctx, station, messageID)
+}
+
 // answered implements version.
 func (v version201) answered(
 	ctx context.Context,
@@ -214,11 +249,21 @@ func (v version201) answered(
 		return err
 	}
 
-	err = credentials.Answered(credentials201(v))(
-		ctx, station, ocpp201j.Action(call.Action), call.MessageId, message,
-	)
-	if err != nil {
-		return err
+	actions := []ocpp201j.Action{ocpp201j.Action(call.Action)}
+	if call.Action == unknownAction {
+		// The answer tells which one it was: the types of the two differ.
+		actions = []ocpp201j.Action{
+			ocpp201j.ActionSetVariables, ocpp201j.ActionSetNetworkProfile,
+		}
+	}
+
+	for _, action := range actions {
+		err = credentials.Answered(credentials201(v))(
+			ctx, station, action, call.MessageId, message,
+		)
+		if err != nil {
+			return err
+		}
 	}
 
 	//nolint:wrapcheck // the Dispatcher names its faults.
@@ -240,8 +285,8 @@ func (v version201) dispatcher(receivedAt time.Time) *dispatch.Dispatcher {
 }
 
 // checkBoot checks the serialNumber of a BootNotificationRequest. The field is
-// optional, but in security profile 3 an absent one does not equal the one of
-// the certificate (B01.FR.12).
+// optional (cardinality 0..1), and a request without one has no serialNumber
+// that differs from the certificate (B01.FR.12).
 func (v version201) checkBoot(
 	ctx context.Context,
 	identity string,
@@ -258,14 +303,12 @@ func (v version201) checkBoot(
 		return nil //nolint:nilerr // the Dispatcher answers a bad payload.
 	}
 
-	reported := noSerialNumber
-
 	serialNumber := request.ChargingStation().SerialNumber()
-	if serialNumber != nil {
-		reported = serialNumber.Value()
+	if serialNumber == nil {
+		return nil
 	}
 
-	return v.changes.checkSerialNumber(ctx, identity, reported)
+	return v.changes.checkSerialNumber(ctx, identity, serialNumber.Value())
 }
 
 // answerTo201 returns the message ID of the CALL that a malformed CALLRESULT or

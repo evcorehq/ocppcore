@@ -8,8 +8,10 @@ import (
 	"github.com/evcorehq/ocppsecurity"
 )
 
-// maxChanges bounds the open changes of each kind for one slot. The oldest one
-// goes first: its answer is long overdue.
+// maxChanges bounds the open changes of each kind for one slot. The oldest
+// password goes first: its answer is long overdue. A security profile stays
+// open after its answer, until the station connects with it. So the oldest
+// change goes whose profile a later one also has: there are 3 profiles above 0.
 const maxChanges = 4
 
 const (
@@ -17,6 +19,8 @@ const (
 	first = 0
 	// next is the distance to the change after another one.
 	next = 1
+	// noChange is the index when there is no change.
+	noChange = -1
 )
 
 // Station is one station that may connect. Its methods return the station
@@ -433,6 +437,8 @@ func (s Station) connect(
 
 // checkPassword returns the station with the password of request in use. The
 // password of the last connection comes first, because it is the likely one.
+// The passwords that a station surely has come before the open changes: a match
+// with both does not show that the station got the change.
 func (s Station) checkPassword(request Request) (Station, bool) {
 	matches := func(key ocppsecurity.KeyHash) bool {
 		return key.CheckBasic(request.Authorization, request.Identity) == nil
@@ -448,18 +454,42 @@ func (s Station) checkPassword(request Request) (Station, bool) {
 		return s.use("", matches), true
 	}
 
+	if slot, ok := findKey(others, matches); ok {
+		return s.use(slot, matches), true
+	}
+
+	return s.useChange(matches)
+}
+
+// useChange returns the station after it connected with the password of an open
+// change, which it applies. When changes of two slots have the same password,
+// nobody can tell which one the station got: both stay open, with the old
+// passwords, and the station has no active slot.
+func (s Station) useChange(
+	matches func(ocppsecurity.KeyHash) bool,
+) (Station, bool) {
+	found := noChange
+
 	for index, change := range slices.Backward(s.KeyChanges) {
-		if matches(change.Key) {
-			return s.applyKey(index).use(change.Slot, matches), true
+		switch {
+		case !matches(change.Key):
+		case found == noChange:
+			found = index
+		case change.Slot != s.KeyChanges[found].Slot:
+			s.ActiveSlot = ""
+
+			return s, true
+		default:
 		}
 	}
 
-	slot, ok := findKey(others, matches)
-	if !ok {
+	if found == noChange {
 		return s, false
 	}
 
-	return s.use(slot, matches), true
+	slot := s.KeyChanges[found].Slot
+
+	return s.applyKey(found).use(slot, matches), true
 }
 
 // use returns the station after it connected with the password of slot. When
@@ -477,7 +507,7 @@ func (s Station) use(
 
 	_, others := s.splitNetworkKeys()
 	for _, change := range s.KeyChanges {
-		if change.Slot != "" && change.Slot != slot {
+		if change.Slot != slot {
 			others = append(
 				others, NetworkKey{Slot: change.Slot, Key: change.Key},
 			)
@@ -530,11 +560,14 @@ func (s Station) clone() Station {
 	return s
 }
 
-// change is a [KeyChange] or a [ProfileChange].
-type change interface {
+// change is a [KeyChange] or a [ProfileChange], which is C.
+type change[C any] interface {
 	comparable
 	// origin returns where the change comes from.
 	origin() origin
+	// givesWay reports whether the change can go for a later one of its slot
+	// when there are too many.
+	givesWay(later C) bool
 }
 
 // origin names a change: the CALL that carries it, and its slot.
@@ -550,11 +583,22 @@ func (c ProfileChange) origin() origin {
 	return origin{messageID: c.MessageID, slot: c.Slot}
 }
 
+// givesWay is always true: the answer to the oldest password is long overdue.
+func (KeyChange) givesWay(KeyChange) bool {
+	return true
+}
+
+// givesWay is true for the same profile: the station can then still connect
+// with it (OCPP 2.0.1 and 2.1, B10.FR.03).
+func (c ProfileChange) givesWay(later ProfileChange) bool {
+	return c.Profile == later.Profile
+}
+
 // putChange returns a new list with added in the place of the change of the
 // same CALL and slot, so that the order stays the one of the CALLs. Without
-// such a change, added goes at the end, and the oldest one of its slot goes
-// when the slot has more than maxChanges.
-func putChange[C change](changes []C, added C) []C {
+// such a change, added goes at the end, and the oldest one of its slot that
+// gives way goes when the slot has more than maxChanges.
+func putChange[C change[C]](changes []C, added C) []C {
 	changes = slices.Clone(changes)
 
 	same := slices.IndexFunc(changes, func(open C) bool {
@@ -566,17 +610,20 @@ func putChange[C change](changes []C, added C) []C {
 		return changes
 	}
 
-	var ofSlot []int
+	changes = append(changes, added)
+	ofSlot := without(changes, func(open C) bool {
+		return open.origin().slot != added.origin().slot
+	})
 
-	for index, open := range changes {
-		if open.origin().slot == added.origin().slot {
-			ofSlot = append(ofSlot, index)
+	if len(ofSlot) <= maxChanges {
+		return changes
+	}
+
+	for index, open := range ofSlot {
+		if slices.ContainsFunc(ofSlot[index+next:], open.givesWay) {
+			return without(changes, func(other C) bool { return other == open })
 		}
 	}
 
-	if len(ofSlot) >= maxChanges {
-		changes = slices.Delete(changes, ofSlot[first], ofSlot[first]+next)
-	}
-
-	return append(changes, added)
+	return changes
 }
