@@ -8,6 +8,8 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-12-31
+
 ### ⚠ BREAKING CHANGES
 
 - `engine.Engine.Send` refuses a CALL with a missing or wrong field, and a
@@ -62,6 +64,12 @@ with the section names of Conventional Changelog. The project follows
   accepted the CALL that asks for it, and only for the same connector or report
   (OCPP 1.6 sections 4.2 and 5.17; OCPP 2.0.1 and 2.1, B02.FR.09 and F06.FR.04).
   An answer after the timeout counts too.
+- The rules of the released libraries apply. A dateTime can have a leap second
+  (RFC 3339, section 5.7), and one of OCPP 1.6 more than 9 digits in its
+  fraction (section 3.15). A GetCompositeSchedule.conf of OCPP 1.6 with a
+  `startSchedule` is refused (errata v4.0, item 3.57), and so is a
+  PublishFirmwareStatusNotificationRequest with status Published and no location
+  (OCPP 2.0.1, Messages, section 1.42.1; OCPP 2.1, section 1.61.1).
 
 ### Build System
 
