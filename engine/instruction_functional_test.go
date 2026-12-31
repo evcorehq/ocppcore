@@ -62,6 +62,28 @@ func TestEngine_trigger(t *testing.T) {
 	})
 }
 
+// An answer that breaks the schema accepts nothing (OCPP 1.6, section 4.2;
+// B02.FR.09 of OCPP 2.0.1 and 2.1).
+func TestEngine_triggerInvalidAnswer(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+		rig.stopDeciding()
+
+		rig.receive(t, version.boot)
+
+		for _, payload := range []string{
+			`{"STATUS":"Accepted"}`,
+			`{"status":"Accepted","other":1}`,
+		} {
+			ok(t, rig.send(t, trigger))
+			rig.receive(t, `[3,"trigger-1",`+payload+`]`)
+			rig.beat(t, "after a wrong answer", engine.KindCallError)
+		}
+	})
+}
+
 // The station does not know that the CSMS stopped waiting for its answer.
 func TestEngine_triggerAcceptedLate(t *testing.T) {
 	t.Parallel()

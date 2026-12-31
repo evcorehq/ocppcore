@@ -8,6 +8,15 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- A pending station may send the message of a trigger only after a valid answer
+  that accepts it (OCPP 1.6, section 4.2; OCPP 2.0.1 and 2.1, B02.FR.09). An
+  answer such as `{"STATUS":"Accepted"}` was enough.
+- The end of a trigger is saved before its message is handled, so a fault of the
+  store no longer lets a station send the message of one trigger twice.
+- The time of a leap second with a fraction no longer comes after a later time.
+
 ## [v0.7.0] - 2026-12-31
 
 ### ⚠ BREAKING CHANGES
