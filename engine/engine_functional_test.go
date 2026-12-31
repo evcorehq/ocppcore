@@ -575,6 +575,31 @@ func TestEngine_password(t *testing.T) {
 	})
 }
 
+// "When a Charging Station or CSMS responds to this SetVariablesRequest with
+// status Accepted" the old password is no longer right (A01.FR.03), also when
+// the CSMS no longer waits for the answer.
+func TestEngine_passwordAnsweredLate(t *testing.T) {
+	t.Parallel()
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		rig.receive(t, version.boot)
+
+		change := fmt.Sprintf(version.setKey, version.key)
+
+		ok(t, rig.send(t, change))
+		rig.timeout(t)
+		ok(t, rig.receive(t, version.keyRejected).Fault)
+		rig.wantPasswords(t, oldPassword)
+
+		ok(t, rig.send(t, change))
+		rig.timeout(t)
+		ok(t, rig.receive(t, version.keyAccepted).Fault)
+		rig.wantPasswords(t, newPassword)
+	})
+}
+
 // A password that never went out to the station opens nothing for good.
 func TestEngine_Discard(t *testing.T) {
 	t.Parallel()
@@ -899,8 +924,9 @@ func (r *rig) certify(t *testing.T, serialNumber string) {
 	))
 }
 
-// In security profile 3 the serialNumber must be the one of the certificate
-// (OCPP 2.0.1 and 2.1, B01.FR.11 and B01.FR.12).
+// In security profile 3 a serialNumber must be the one of the certificate (OCPP
+// 2.0.1 and 2.1, B01.FR.11 and B01.FR.12). A station may send none: the field
+// is optional.
 func TestEngine_serialNumber(t *testing.T) {
 	t.Parallel()
 
@@ -919,11 +945,16 @@ func TestEngine_serialNumber(t *testing.T) {
 			t.Errorf(answerIs, step.Answer.Frame)
 		}
 
-		// None does not equal the one of the certificate either.
-		rig.certify(t, serial)
 		wantError(t, rig.receive(t, strings.ReplaceAll(
-			boot2, `,"serialNumber":"SN-0001"`, "",
+			boot2, serial, "",
 		)).Fault, engine.ErrWrongSerialNumber)
+
+		step = rig.receive(t, strings.ReplaceAll(
+			boot2, `,"serialNumber":"SN-0001"`, "",
+		))
+		if step.Fault != nil || step.Answer.Kind != engine.KindCallResult {
+			t.Errorf(answerIs, step.Answer.Frame)
+		}
 
 		ok(t, rig.stations.Delete(t.Context(), station))
 
@@ -1013,11 +1044,16 @@ func TestEngine_send21(t *testing.T) {
 	broken := rig.receive(t, `[6,"s2","NotifyPeriodicEventStream",{}]`)
 	wantError(t, broken.Fault, engine.ErrDropped)
 
-	step := rig.receive(t, fmt.Sprintf(stream, "s3"))
-	ok(t, step.Fault)
+	for _, frame := range []string{
+		fmt.Sprintf(stream, "s3"),
+		signed(t, engine.OCPP21, fmt.Sprintf(stream, "s4")),
+	} {
+		step := rig.receive(t, frame)
+		ok(t, step.Fault)
 
-	if step.Taken == nil || step.Answer.Frame != nil {
-		t.Errorf("Step = %+v, want a key and no answer", step)
+		if step.Taken == nil || step.Answer.Frame != nil {
+			t.Errorf("Step = %+v, want a key and no answer", step)
+		}
 	}
 }
 

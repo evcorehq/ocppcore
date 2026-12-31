@@ -53,6 +53,9 @@ const (
 	internalError = "InternalError"
 	// bootNotification is the Action that sets the registration status.
 	bootNotification = "BootNotification"
+	// unknownAction is the Action of a CALL that the session does not know any
+	// more.
+	unknownAction = ""
 	// wholeStation is the slot of a password or security profile that belongs
 	// to no network profile. Only OCPP 2.1 has a password for each network
 	// profile.
@@ -120,8 +123,11 @@ type version interface {
 	allowed(ctx context.Context, identity string, call Message) error
 	// opens notes what a CALL of the CSMS changes.
 	opens(ctx context.Context, identity string, call Message) error
+	// discard ends the instruction to send a message that a CALL of the CSMS
+	// gave, when the CALL never went out.
+	discard(ctx context.Context, identity, messageID string) error
 	// answered notes what the answer to a CALL of the CSMS changes. The call
-	// is the zero PendingCall when the session does not know it any more.
+	// has only its message ID when the session does not know it any more.
 	answered(
 		ctx context.Context,
 		identity string,
@@ -210,8 +216,9 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //   - A CALL gets its CALLRESULT or CALLERROR, which goes in the outbox.
 //   - A CALLRESULT or CALLERROR ends the CALL of the CSMS that it answers. An
 //     answer to no CALL in flight, such as a late one, ends none (OCPP-J
-//     section 4.1.4). It counts only for a pending station: a late answer that
-//     accepts a trigger still lets the station send the triggered message.
+//     section 4.1.4). It still tells what the station did: a late answer ends a
+//     change of the password or the security profile (A01.FR.03 and A01.FR.04),
+//     and lets a pending station send the message of a trigger that it accepts.
 //   - A SEND of OCPP 2.1 goes to its handler, and gets no answer.
 //   - A CALLRESULTERROR of OCPP 2.1 gives a Step with the Fault
 //     [ErrResultRefused].
@@ -406,19 +413,28 @@ func (e *Engine) Send(
 	return queued, nil
 }
 
-// Discard ends the change of the password or of the security profile that
-// [Engine.Send] opened for the CALL messageID. Call it for each CALL that never
+// Discard ends what [Engine.Send] opened for the CALL messageID: a change of
+// the password or of the security profile, or the permission for a pending
+// station to send the message of a trigger. Call it for each CALL that never
 // went out: the save of the Session failed, [ocppcore.Session.Cancel] took the
 // CALL back, it is in [Step.Dropped], or it was queued when the connection
-// closed. For a CALL that changes no credentials it does nothing.
+// closed. For another CALL it does nothing.
 //
 // Call it only after the Session without the CALL is saved, and never for a
 // CALL that went out without an answer: the station may have the new password.
+// It changes the station in the stores of the versions, so call it while no
+// message of the station is handled.
 func (e *Engine) Discard(
 	ctx context.Context,
 	identity, messageID string,
 ) error {
-	return e.changes.discard(ctx, identity, messageID)
+	err := e.changes.discard(ctx, identity, messageID)
+
+	for _, served := range e.versions {
+		err = errors.Join(err, served.discard(ctx, identity, messageID))
+	}
+
+	return err
 }
 
 // refuseEmptyID returns the error for a message with an empty message ID, which
@@ -562,10 +578,13 @@ func receiveAnswer(
 	session, call, err := session.Resolve(answer.ID)
 	if errors.Is(err, ocppcore.ErrNoPendingCall) {
 		// No CALL waits for it (OCPP-J section 4.1.4). It can still accept a
-		// trigger that timed out.
-		err = served.answered(
-			ctx, session.Identity, ocppcore.PendingCall{}, answer,
-		)
+		// trigger or a password whose CALL timed out.
+		late := ocppcore.PendingCall{
+			MessageId: answer.ID, Action: unknownAction, Caller: "",
+			SentAt: time.Time{}, Deadline: time.Time{},
+		}
+
+		err = served.answered(ctx, session.Identity, late, answer)
 		if err != nil {
 			return Step{}, fmt.Errorf(wrapEngine, err)
 		}

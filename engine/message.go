@@ -36,7 +36,9 @@ type Message struct {
 	parsed any
 	// ID is the message ID.
 	ID string
-	// Action is the Action of a CALL or SEND, and empty for another Kind.
+	// Action is the Action of a CALL or SEND, and empty for another Kind. For a
+	// signed message of OCPP 2.0.1 or 2.1, Action and Payload are those of the
+	// normal message in it (Part 4, section 7.2).
 	Action string
 	// ErrorCode is the errorCode of a CALLERROR or CALLRESULTERROR.
 	ErrorCode string
@@ -46,7 +48,8 @@ type Message struct {
 	// Payload is the payload of a CALL, CALLRESULT or SEND, or the
 	// errorDetails of a CALLERROR or CALLRESULTERROR.
 	Payload json.RawMessage
-	// Frame is the message as it is on the wire.
+	// Frame is the message as it is on the wire, with its signature if it has
+	// one. The Engine does not check the signature.
 	Frame []byte
 	// Caller names who waits for the answer to a CALL of the CSMS. The user
 	// of the Engine sets it before [Engine.Send], and gets it back in
