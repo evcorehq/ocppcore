@@ -131,6 +131,7 @@ func TestAnswerQueuesFrame(t *testing.T) {
 		Action:    "",
 		Frame:     specResult,
 		Caller:    "",
+		Deadline:  time.Time{},
 	}}
 	if !slices.Equal(got.Outbox, want) {
 		t.Errorf("Outbox = %+v, want %+v", got.Outbox, want)

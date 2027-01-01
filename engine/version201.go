@@ -105,7 +105,7 @@ func message201(parsed ocpp201j.Message, frame []byte) Message {
 	message := Message{
 		parsed: parsed, ID: parsed.MessageId().String(), Action: "",
 		ErrorCode: "", ErrorDescription: "", Payload: nil, Frame: frame,
-		Caller: "", Kind: noKind, Known: false,
+		Caller: "", Deadline: time.Time{}, Kind: noKind, Known: false,
 	}
 
 	switch parsed := parsed.(type) {

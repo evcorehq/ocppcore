@@ -370,18 +370,19 @@ func refreshed(served repeater, frame string) (string, error) {
 // Before that, Send applies the rules that the spec gives to the CSMS. It
 // returns an error that wraps [ErrInvalidCall] for a CALL that the spec does
 // not allow, [ErrNotAccepted] for one that the station must not get yet,
-// [ErrAlreadyAccepted] for one that it must not get any more, and
-// [registry.ErrUnknownStation] for a change of the credentials of a station
-// that is not in the registry. It also opens a change of the password or of
-// the security profile, so that the station can connect with the old value
-// and the new one until it answers.
+// [ErrAlreadyAccepted] for one that it must not get any more,
+// [ErrTooManyPasswords] for a new password when too many others wait for the
+// answer of the station, and [registry.ErrUnknownStation] for a change of the
+// credentials of a station that is not in the registry. It also opens a change
+// of the password or of the security profile, so that the station can connect
+// with the old value and the new one until it answers.
 //
 // The change opens before the caller saves the Session: when the station got
 // the CALL and the registry did not know the new password, the station could
 // not connect again. So a change is open for a CALL that never goes out, for
-// example because [ocppcore.Session.Cancel] took it back. Call
-// [Engine.Discard] for such a CALL. Otherwise the CSMS goes on taking a
-// password that the station never got.
+// example because [ocppcore.Session.Cancel] or [ocppcore.Session.CancelLate]
+// took it back. Call [Engine.Discard] for such a CALL. Otherwise the CSMS goes
+// on taking a password that the station never got.
 //
 // Give each CALL a message ID that no other CALL to the station has, also not
 // one on an earlier connection. The registry tells the changes apart by it.
@@ -403,6 +404,7 @@ func (e *Engine) Send(
 	queued, err := session.Enqueue(ocppcore.Outgoing{
 		Call: true, MessageId: call.ID, Action: call.Action,
 		Frame: string(call.Frame), Caller: call.Caller,
+		Deadline: call.Deadline,
 	})
 	if err != nil {
 		return session, fmt.Errorf(wrapAction, call.Action, err)
@@ -426,9 +428,9 @@ func (e *Engine) Send(
 // Discard ends what [Engine.Send] opened for the CALL messageID: a change of
 // the password or of the security profile, or the permission for a pending
 // station to send the message of a trigger. Call it for each CALL that never
-// went out: the save of the Session failed, [ocppcore.Session.Cancel] took the
-// CALL back, it is in [Step.Dropped], or it was queued when the connection
-// closed. For another CALL it does nothing.
+// went out: the save of the Session failed, [ocppcore.Session.Cancel] or
+// [ocppcore.Session.CancelLate] took the CALL back, it is in [Step.Dropped], or
+// it was queued when the connection closed. For another CALL it does nothing.
 //
 // Call it only after the Session without the CALL is saved, and never for a
 // CALL that went out without an answer: the station may have the new password.

@@ -93,7 +93,7 @@ func receive(
 func resetCall(messageId string) ocppcore.Outgoing {
 	return ocppcore.Outgoing{
 		Call: false, MessageId: messageId, Action: actionReset,
-		Frame: specCall, Caller: caller,
+		Frame: specCall, Caller: caller, Deadline: time.Time{},
 	}
 }
 

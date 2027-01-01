@@ -13,9 +13,37 @@ with the section names of Conventional Changelog. The project follows
 - The module needs ocpp16, ocpp201 and ocpp21 after v0.5.1, v0.8.1 and v0.8.1. A
   store of OCPP 1.6 needs the new method `Transactions` of `store.Transactions`.
   ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+- A `SessionStore` must keep the new field `Outgoing.Deadline`. Without it, a CALL
+  can go out after its caller gave up.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+- `engine.Engine.Send` refuses a new password with `engine.ErrTooManyPasswords`
+  when 4 others wait for the answer of the station.
+  `registry.Station.ProposeKey` then opens no change.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+
+### Features
+
+- `Outgoing.Deadline` and `engine.Message.Deadline` say until when the caller of
+  a CALL waits. `Session.CancelLate` takes the CALLs back that did not go out in
+  time.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+- `registry.Station.CanProposeKey` reports whether the station can take a new
+  password.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
 
 ### Bug Fixes
 
+- A station that stored a new password, but whose answer got lost, can always
+  connect with it (A01.FR.03). Before, 4 later changes of the password locked it
+  out.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+- A Session keeps the last 16 answers, not 4. So a station that sends a CALL of
+  OCPP 2.0.1 or 2.1 again gets the same answer, also when it sent some others
+  after the first one.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+- A new password of a network profile ends the older ones of that network profile
+  when the station accepts it.
+  ([#46](https://github.com/evcorehq/ocppcore/pull/46))
 - `engine.Engine.Receive` ignores an answer to a CALL that is still in the
   outbox. Before, such an answer could end the old password, or open a trigger.
   ([#44](https://github.com/evcorehq/ocppcore/pull/44))

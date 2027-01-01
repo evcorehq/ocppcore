@@ -19,9 +19,9 @@ import "context"
 // spot a repeat early; Load;
 // [Session.Expire];
 // the method of the message ([Session.Receive], [Session.Answer],
-// [Session.Enqueue] or [Session.Resolve]); [Session.Flush]; Save with the
-// message's key; it writes the frames that Flush returned; and Save again
-// with the Session that [Session.Written] returns.
+// [Session.Enqueue] or [Session.Resolve]); [Session.CancelLate];
+// [Session.Flush]; Save with the message's key; it writes the frames that Flush
+// returned; and Save again with the Session that [Session.Written] returns.
 //
 // A repeat can mean that an earlier process stopped after Save and before
 // it wrote the answer. So for a repeat the caller skips the method of the
