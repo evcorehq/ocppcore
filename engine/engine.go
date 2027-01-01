@@ -236,8 +236,8 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //
 // The stores of the versions save what the message says before the caller
 // saves the Session. So when that save fails, also with
-// [ocppcore.ErrConflict], the message is handled again, and a StartTransaction
-// of OCPP 1.6 then starts a second transaction. To keep this rare, let one
+// [ocppcore.ErrConflict], the message is handled again. A StartTransaction of
+// OCPP 1.6 then gets the answer of the transaction that it started. Let one
 // process at a time handle the messages of a station.
 func (e *Engine) Receive(
 	ctx context.Context,

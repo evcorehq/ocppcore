@@ -8,6 +8,12 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### ⚠ BREAKING CHANGES
+
+- The module needs ocpp16, ocpp201 and ocpp21 after v0.5.1, v0.8.1 and v0.8.1. A
+  store of OCPP 1.6 needs the new method `Transactions` of `store.Transactions`.
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+
 ### Bug Fixes
 
 - `engine.Engine.Receive` ignores an answer to a CALL that is still in the
