@@ -868,7 +868,10 @@ func (r *rig) connect(t *testing.T, authorization string, want error) {
 func TestEngine_Send_tooManyPasswords(t *testing.T) {
 	t.Parallel()
 
-	const limit = 4
+	const (
+		limit = 4
+		tried = limit + 1
+	)
 
 	forEach(t, func(t *testing.T, version protocol, rig rig) {
 		t.Helper()
@@ -887,7 +890,7 @@ func TestEngine_Send_tooManyPasswords(t *testing.T) {
 			t.Errorf("Outbox = %+v, want %+v", rig.session.Outbox, before)
 		}
 
-		if got := rig.countAdmitted(t, limit+oneChange); got != limit {
+		if got := rig.countAdmitted(t, tried); got != limit {
 			t.Errorf("the station can use %d passwords, want %d", got, limit)
 		}
 	})
