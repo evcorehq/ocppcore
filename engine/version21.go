@@ -270,12 +270,9 @@ func (v version21) answered(
 		return err
 	}
 
-	actions := []ocpp21j.Action{ocpp21j.Action(call.Action)}
-	if call.Action == unknownAction {
-		// The answer tells which one it was: the types of the two differ.
-		actions = []ocpp21j.Action{
-			ocpp21j.ActionSetVariables, ocpp21j.ActionSetNetworkProfile,
-		}
+	actions, err := v.answerable(ctx, identity, call)
+	if err != nil {
+		return err
 	}
 
 	for _, action := range actions {
@@ -291,6 +288,36 @@ func (v version21) answered(
 	return v.dispatcher(time.Time{}).Answered(
 		ctx, station, ocpp21j.Action(call.Action), message,
 	)
+}
+
+// answerable returns the Actions that the CALL can have: its own, or the ones
+// that change a credential when the session does not know the CALL any more.
+// The answer tells which one it was, because the types of the two differ. But a
+// SetNetworkProfile never changes the password of the whole station. So when
+// the CALL did, an answer of that type is a wrong one, and ends nothing.
+func (v version21) answerable(
+	ctx context.Context,
+	identity string,
+	call ocppcore.PendingCall,
+) ([]ocpp21j.Action, error) {
+	if call.Action != unknownAction {
+		return []ocpp21j.Action{ocpp21j.Action(call.Action)}, nil
+	}
+
+	setsPassword, err := v.changes.setsPassword(
+		ctx, identity, call.MessageId,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if setsPassword {
+		return []ocpp21j.Action{ocpp21j.ActionSetVariables}, nil
+	}
+
+	return []ocpp21j.Action{
+		ocpp21j.ActionSetVariables, ocpp21j.ActionSetNetworkProfile,
+	}, nil
 }
 
 // refuse implements version: "The Charging Station/CSMS SHALL respond with a

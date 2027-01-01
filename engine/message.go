@@ -84,9 +84,10 @@ type Step struct {
 	Refusal []byte
 	// Taken names the CALL or SEND of the station, to record with Session, so
 	// that a second delivery of it is applied only once. It is empty for a CALL
-	// of OCPP 2.0.1 or 2.1 that met a fault of the CSMS and got InternalError:
-	// the station may send it again with the same message ID (Part 4, section
-	// 4.1.4), and the CSMS then handles it as a new one.
+	// of OCPP 2.0.1 or 2.1 that got InternalError, for a fault of the CSMS, or
+	// SecurityError, such as before the CSMS accepted the station: the station
+	// may send it again with the same message ID (Part 4, section 4.1.4), and
+	// the CSMS then handles it as a new one.
 	Taken []ocppcore.MessageKey
 	// Dropped holds the queued CALLs of the CSMS that the station may no longer
 	// get, because the CSMS answered its BootNotification with another status.

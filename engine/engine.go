@@ -51,6 +51,8 @@ const (
 	payloadField = "Payload"
 	// internalError is the errorCode for a fault of the CSMS.
 	internalError = "InternalError"
+	// securityError is the errorCode for a station that is not accepted.
+	securityError = "SecurityError"
 	// bootNotification is the Action that sets the registration status.
 	bootNotification = "BootNotification"
 	// unknownAction is the Action of a CALL that the session does not know any
@@ -219,9 +221,11 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //     section 4.1.4). It still tells what the station did: a late answer ends a
 //     change of the password or the security profile (A01.FR.03 and A01.FR.04),
 //     and lets a pending station send the message of a trigger that it accepts.
+//     An answer to a CALL that is still in the outbox changes nothing.
 //   - A SEND of OCPP 2.1 goes to its handler, and gets no answer.
 //   - A CALLRESULTERROR of OCPP 2.1 gives a Step with the Fault
-//     [ErrResultRefused].
+//     [ErrResultRefused]. The Fault leaves out the errorDescription, because
+//     it can quote a secret value.
 //
 // Call [ocppcore.Session.Expire] first, so that an answer that came too late
 // ends no CALL. For a CALL or SEND that [ocppcore.SessionStore.Seen] knows,
@@ -232,8 +236,8 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //
 // The stores of the versions save what the message says before the caller
 // saves the Session. So when that save fails, also with
-// [ocppcore.ErrConflict], the message is handled again, and a StartTransaction
-// of OCPP 1.6 then starts a second transaction. To keep this rare, let one
+// [ocppcore.ErrConflict], the message is handled again. A StartTransaction of
+// OCPP 1.6 then gets the answer of the transaction that it started. Let one
 // process at a time handle the messages of a station.
 func (e *Engine) Receive(
 	ctx context.Context,
@@ -255,8 +259,8 @@ func (e *Engine) Receive(
 		return receiveAnswer(ctx, served, session, message)
 	case KindCallResultError:
 		return unchanged(session, fmt.Errorf(
-			"%w: message ID %q: %s %q", ErrResultRefused,
-			message.ID, message.ErrorCode, message.ErrorDescription,
+			"%w: message ID %q: %s", ErrResultRefused,
+			message.ID, message.ErrorCode,
 		)), nil
 	case noKind:
 		fallthrough
@@ -402,11 +406,14 @@ func (e *Engine) Send(
 	}
 
 	err = served.allowed(ctx, session.Identity, call)
-	if err == nil {
-		err = served.opens(ctx, session.Identity, call)
+	if err != nil {
+		return session, fmt.Errorf(wrapAction, call.Action, err)
 	}
 
+	err = served.opens(ctx, session.Identity, call)
 	if err != nil {
+		err = errors.Join(err, e.discardUnsent(ctx, session.Identity, call.ID))
+
 		return session, fmt.Errorf(wrapAction, call.Action, err)
 	}
 
@@ -435,6 +442,24 @@ func (e *Engine) Discard(
 	}
 
 	return err
+}
+
+// discardTimeout is how long Send waits for the stores to take back what it
+// opened.
+const discardTimeout = 5 * time.Second
+
+// discardUnsent is [Engine.Discard] for a CALL of which Send failed halfway. It
+// runs also when ctx is over, which can be why Send failed.
+func (e *Engine) discardUnsent(
+	ctx context.Context,
+	identity, messageID string,
+) error {
+	ctx, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx), discardTimeout,
+	)
+	defer cancel()
+
+	return e.Discard(ctx, identity, messageID)
 }
 
 // refuseEmptyID returns the error for a message with an empty message ID, which
@@ -500,7 +525,7 @@ func receiveCall(
 	step.Answer = answer
 
 	_, repeats := served.(repeater)
-	if !repeats || answer.ErrorCode != internalError {
+	if !repeats || !isPassing(answer) {
 		step.Taken = []ocppcore.MessageKey{taken(session, call)}
 	}
 
@@ -509,6 +534,15 @@ func receiveCall(
 	}
 
 	return step, nil
+}
+
+// isPassing reports whether answer refuses a CALL for a reason that can pass: a
+// fault of the CSMS, or a station that the CSMS has not accepted yet. The
+// station may then send the same message again, and the CSMS handles it
+// (E13.FR.02; Part 4, section 4.1.4).
+func isPassing(answer Message) bool {
+	return answer.ErrorCode == internalError ||
+		answer.ErrorCode == securityError
 }
 
 // dropRefused checks the queued CALLs of the CSMS again after the answer to a
@@ -577,6 +611,10 @@ func receiveAnswer(
 ) (Step, error) {
 	session, call, err := session.Resolve(answer.ID)
 	if errors.Is(err, ocppcore.ErrNoPendingCall) {
+		if isQueued(session, answer.ID) {
+			return unchanged(session, nil), nil
+		}
+
 		// No CALL waits for it (OCPP-J section 4.1.4). It can still accept a
 		// trigger or a password whose CALL timed out.
 		late := ocppcore.PendingCall{
@@ -607,6 +645,16 @@ func receiveAnswer(
 	step.Refusal = refusal
 
 	return step, nil
+}
+
+// isQueued reports whether the CALL messageID of the CSMS waits in the outbox.
+// The station never got it, so it cannot have answered it.
+func isQueued(session ocppcore.Session, messageID string) bool {
+	return slices.ContainsFunc(
+		session.Outbox, func(out ocppcore.Outgoing) bool {
+			return out.Call && out.MessageId == messageID
+		},
+	)
 }
 
 // unchanged returns the Step that only moves the session, with a fault.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/evcorehq/ocppcore/registry"
 	"github.com/evcorehq/ocppsecurity"
@@ -92,6 +93,28 @@ func checkProfile(
 	default:
 		return nil
 	}
+}
+
+// setsPassword reports whether the CALL messageID opened a change of the
+// password of the whole station.
+func (c changes) setsPassword(
+	ctx context.Context,
+	identity, messageID string,
+) (bool, error) {
+	station, err := c.stations.Station(ctx, identity)
+	if errors.Is(err, registry.ErrUnknownStation) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf(wrapEngine, err)
+	}
+
+	return slices.ContainsFunc(
+		station.KeyChanges, func(change registry.KeyChange) bool {
+			return change.MessageID == messageID && change.Slot == wholeStation
+		},
+	), nil
 }
 
 // accept ends a change that the station accepted.
