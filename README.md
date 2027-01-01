@@ -116,6 +116,9 @@ returned to the wire, in order, pass them to `Written` and save again.
   2.1 may send a CALL again with the same message ID when the answer was late.
 - `Cancel` takes back a queued CALL that nobody waits for any more. A CALL
   on the wire cannot be taken back.
+- `CancelLate` takes back the queued CALLs whose `Deadline` has passed. Call it
+  just before `Flush`, which does not look at that deadline. Save the `Session`
+  before you tell the callers.
 - `Expire` drops the CALLs that timed out; call it first. `Deadline` says
   when the next CALL times out. No method reads the clock.
 - `Save` returns the `Session` with a new `Revision`, and refuses one that

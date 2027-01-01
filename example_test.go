@@ -190,6 +190,52 @@ func ExampleSession_Cancel() {
 	// true
 }
 
+// The CALL waits behind another one until its caller gives up, so it may no
+// longer go out. The caller hears it after the save: before that, another
+// process can still send the CALL.
+func ExampleSession_CancelLate() {
+	now, err := time.Parse(time.RFC3339, "2026-12-20T12:00:00Z")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, err := ocppcore.Session{Identity: "CS001"}.Enqueue(
+		ocppcore.Outgoing{
+			MessageId: "19223201", Action: "Reset",
+			Frame:    `[2,"19223201","Reset",{"type":"Soft"}]`,
+			Deadline: now,
+		},
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	session, late := session.CancelLate(now.Add(time.Second))
+	session, sent := session.Flush(now.Add(time.Second))
+
+	var store ocppcore.MemoryStore
+
+	_, err = store.Save(context.Background(), session)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	for _, call := range late {
+		fmt.Println("not sent:", call.MessageId, call.Action)
+	}
+
+	fmt.Println("sent:", len(sent))
+	// Output:
+	// not sent: 19223201 Reset
+	// sent: 0
+}
+
 // A CALL that gets no answer times out after ResponseTimeout.
 func ExampleSession_Expire() {
 	now, err := time.Parse(time.RFC3339, "2026-12-20T12:00:00Z")

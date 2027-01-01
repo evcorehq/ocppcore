@@ -127,6 +127,10 @@ func normal(session ocppcore.Session) ocppcore.Session {
 		session.FromStation[index] = callInUTC(call)
 	}
 
+	for index, out := range session.Outbox {
+		session.Outbox[index].Deadline = out.Deadline.UTC()
+	}
+
 	session.ConnectedAt = session.ConnectedAt.UTC()
 
 	session.FromStation = nilWhenEmpty(session.FromStation)
