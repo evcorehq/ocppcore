@@ -69,3 +69,9 @@ type Store interface {
 	// evcorehq/ocpp).
 	Delete(ctx context.Context, identity string) error
 }
+
+// Call names the CALL of the CSMS that carries a change. The answer of the
+// station has the same message ID, and the Action tells how to read it.
+type Call struct {
+	MessageID, Action string
+}

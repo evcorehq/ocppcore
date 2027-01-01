@@ -58,6 +58,12 @@ const (
 	payloadField = "Payload"
 	// bootNotification is the Action that sets the registration status.
 	bootNotification = "BootNotification"
+	// setVariables and setNetworkProfile are the Actions of OCPP 2.0.1 and
+	// 2.1 that change a password or a security profile. changeConfiguration
+	// is the one of OCPP 1.6.
+	setVariables        = "SetVariables"
+	setNetworkProfile   = "SetNetworkProfile"
+	changeConfiguration = "ChangeConfiguration"
 	// unknownAction is the Action of a CALL that the session does not know any
 	// more.
 	unknownAction = ""
@@ -381,8 +387,9 @@ func refreshed(served repeater, frame string) (string, error) {
 // the CALL and the registry did not know the new password, the station could
 // not connect again. So a change is open for a CALL that never goes out, for
 // example because [ocppcore.Session.Cancel] or [ocppcore.Session.CancelLate]
-// took it back. Call [Engine.Discard] for such a CALL. Otherwise the CSMS goes
-// on taking a password that the station never got.
+// took it back, or because Send failed halfway. Call [Engine.Discard] for such
+// a CALL. Otherwise the CSMS goes on taking a password that the station never
+// got. Send does not do so itself: another process can have sent the same CALL.
 //
 // Give each CALL a message ID that no other CALL to the station has, also not
 // one on an earlier connection. The registry tells the changes apart by it.
@@ -417,8 +424,6 @@ func (e *Engine) Send(
 
 	err = served.opens(ctx, session.Identity, call)
 	if err != nil {
-		err = errors.Join(err, e.discardUnsent(ctx, session.Identity, call.ID))
-
 		return session, fmt.Errorf(wrapAction, call.Action, err)
 	}
 
@@ -428,9 +433,10 @@ func (e *Engine) Send(
 // Discard ends what [Engine.Send] opened for the CALL messageID: a change of
 // the password or of the security profile, or the permission for a pending
 // station to send the message of a trigger. Call it for each CALL that never
-// went out: the save of the Session failed, [ocppcore.Session.Cancel] or
-// [ocppcore.Session.CancelLate] took the CALL back, it is in [Step.Dropped], or
-// it was queued when the connection closed. For another CALL it does nothing.
+// went out: [Engine.Send] or the save of the Session failed,
+// [ocppcore.Session.Cancel] or [ocppcore.Session.CancelLate] took the CALL
+// back, it is in [Step.Dropped], or it was queued when the connection closed.
+// For another CALL it does nothing.
 //
 // Call it only after the Session without the CALL is saved, and never for a
 // CALL that went out without an answer: the station may have the new password.
@@ -447,24 +453,6 @@ func (e *Engine) Discard(
 	}
 
 	return err
-}
-
-// discardTimeout is how long Send waits for the stores to take back what it
-// opened.
-const discardTimeout = 5 * time.Second
-
-// discardUnsent is [Engine.Discard] for a CALL of which Send failed halfway. It
-// runs also when ctx is over, which can be why Send failed.
-func (e *Engine) discardUnsent(
-	ctx context.Context,
-	identity, messageID string,
-) error {
-	ctx, cancel := context.WithTimeout(
-		context.WithoutCancel(ctx), discardTimeout,
-	)
-	defer cancel()
-
-	return e.Discard(ctx, identity, messageID)
 }
 
 // refuseEmptyID returns the error for a message with an empty message ID, which

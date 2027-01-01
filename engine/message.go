@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/evcorehq/ocppcore"
@@ -139,9 +140,8 @@ var (
 	ErrAlreadyAccepted = errors.New("engine: the station is accepted")
 	// ErrTooManyPasswords reports a CALL with a new password for a station that
 	// has not answered the last ones. The station can have stored any of them,
-	// so the registry keeps them all and takes no more. They end when the
-	// station connects with one of them, when it accepts or refuses them, and
-	// with [registry.Station.SetKey].
+	// so the registry keeps them all and takes no more. [registry.Station]
+	// tells when they end: see CanProposeKey.
 	ErrTooManyPasswords = errors.New(
 		"engine: too many password changes wait for the answer of the station",
 	)
@@ -160,6 +160,21 @@ var (
 		"engine: serialNumber is not the commonName of the certificate",
 	)
 )
+
+// oneLineError is an error with each broken rule of a CALL on one line. The
+// version engines put each rule on a line of its own. The users of this package
+// show the first line of an error to the CSMS.
+type oneLineError struct{ error }
+
+// Error implements error.
+func (e oneLineError) Error() string {
+	return strings.ReplaceAll(e.error.Error(), "\n", "; ")
+}
+
+// Unwrap returns the error of the version engine.
+func (e oneLineError) Unwrap() error {
+	return e.error
+}
 
 // MalformedError reports a frame that is not a valid OCPP-J message. The
 // frame has no more effect.

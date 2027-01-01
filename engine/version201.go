@@ -14,6 +14,7 @@ import (
 	"github.com/evcorehq/ocpp201j"
 	"github.com/evcorehq/ocpp201messages/bootnotification"
 	"github.com/evcorehq/ocppcore"
+	"github.com/evcorehq/ocppcore/registry"
 	"github.com/evcorehq/ocppsecurity"
 )
 
@@ -197,7 +198,7 @@ func (v version201) allowed(
 	case errors.Is(err, dispatch.ErrNotAccepted):
 		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
 	case errors.Is(err, dispatch.ErrInvalidCall):
-		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, oneLineError{err})
 	default:
 		//nolint:wrapcheck // the Dispatcher names its faults.
 		return err
@@ -215,7 +216,9 @@ func (v version201) opens(
 		return err
 	}
 
-	err = credentials.Sending(credentials201(v))(ctx, station, request)
+	err = credentials.Sending(credentials201{
+		changes: v.changes, action: request.Action().String(),
+	})(ctx, station, request)
 	if errors.Is(err, credentials.ErrInvalidValue) {
 		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
 	}
@@ -237,36 +240,6 @@ func (v version201) discard(
 	return v.dispatcher(time.Time{}).Discard(ctx, station, messageID)
 }
 
-// answerable returns the Actions that the CALL can have: its own, or the ones
-// that change a credential when the session does not know the CALL any more.
-// The answer tells which one it was, because the types of the two differ. But a
-// SetNetworkProfile never changes the password of the whole station. So when
-// the CALL did, an answer of that type is a wrong one, and ends nothing.
-func (v version201) answerable(
-	ctx context.Context,
-	identity string,
-	call ocppcore.PendingCall,
-) ([]ocpp201j.Action, error) {
-	if call.Action != unknownAction {
-		return []ocpp201j.Action{ocpp201j.Action(call.Action)}, nil
-	}
-
-	setsPassword, err := v.changes.setsPassword(
-		ctx, identity, call.MessageId,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	if setsPassword {
-		return []ocpp201j.Action{ocpp201j.ActionSetVariables}, nil
-	}
-
-	return []ocpp201j.Action{
-		ocpp201j.ActionSetVariables, ocpp201j.ActionSetNetworkProfile,
-	}, nil
-}
-
 // answered implements version.
 func (v version201) answered(
 	ctx context.Context,
@@ -279,14 +252,16 @@ func (v version201) answered(
 		return err
 	}
 
-	actions, err := v.answerable(ctx, identity, call)
+	actions, err := v.changes.answerable(ctx, identity, call)
 	if err != nil {
 		return err
 	}
 
 	for _, action := range actions {
-		err = credentials.Answered(credentials201(v))(
-			ctx, station, action, call.MessageId, message,
+		err = credentials.Answered(credentials201{
+			changes: v.changes, action: action,
+		})(
+			ctx, station, ocpp201j.Action(action), call.MessageId, message,
 		)
 		if err != nil {
 			return err
@@ -421,7 +396,11 @@ func parsed201[M ocpp201j.Message](
 
 // credentials201 keeps the password and profile changes of OCPP 2.0.1 in the
 // station registry.
-type credentials201 version201
+type credentials201 struct {
+	changes changes
+	// action is the Action of the CALL that makes the change.
+	action string
+}
 
 // ProposeBasicAuthPassword implements credentials.Store.
 func (c credentials201) ProposeBasicAuthPassword(
@@ -431,7 +410,9 @@ func (c credentials201) ProposeBasicAuthPassword(
 	hash ocppsecurity.KeyHash,
 ) error {
 	return c.changes.proposeKey(
-		ctx, identity.Value(), messageId, wholeStation, hash,
+		ctx, identity.Value(), registry.Call{
+			MessageID: messageId, Action: c.action,
+		}, wholeStation, hash,
 	)
 }
 
@@ -443,7 +424,9 @@ func (c credentials201) ProposeSecurityProfile(
 	profile ocppsecurity.Profile,
 ) error {
 	return c.changes.proposeProfile(
-		ctx, identity.Value(), messageId, wholeStation, profile,
+		ctx, identity.Value(), registry.Call{
+			MessageID: messageId, Action: c.action,
+		}, wholeStation, profile,
 	)
 }
 
@@ -453,7 +436,7 @@ func (c credentials201) Accept(
 	identity ocpp201j.ChargingStationIdentity,
 	messageId string,
 ) error {
-	return c.changes.accept(ctx, identity.Value(), messageId)
+	return c.changes.accept(ctx, identity.Value(), messageId, c.action)
 }
 
 // Discard implements credentials.Store.
