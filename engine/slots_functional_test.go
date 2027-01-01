@@ -62,6 +62,23 @@ func TestEngine_refusedSlotKeepsItsPassword(t *testing.T) {
 	}
 }
 
+// The same when the station connects with its new password before its answer
+// comes. The change of that password is then gone.
+func TestEngine_refusedSlotAfterConnect(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
+	ok(t, rig.send(t, fmt.Sprintf(setSlot, "slot", slotPassword)))
+	rig.receive(t, fmt.Sprintf(slotSet, "slot"))
+
+	ok(t, rig.send(t, setBoth))
+	rig.connect(t, basic("WHOLE-STATION-PASS"), nil)
+	rig.receive(t, fmt.Sprintf(bothSet, "Rejected"))
+
+	rig.connect(t, basic(slotPassword), nil)
+}
+
 // Passwords that the station accepted do not use up the limit of the ones that
 // wait for its answer.
 func TestEngine_acceptedSlotPasswordsEndOlder(t *testing.T) {
