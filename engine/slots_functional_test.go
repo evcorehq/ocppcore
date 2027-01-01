@@ -74,7 +74,7 @@ func TestEngine_refusedSlotAfterConnect(t *testing.T) {
 
 	ok(t, rig.send(t, setBoth))
 	rig.connect(t, basic("WHOLE-STATION-PASS"), nil)
-	rig.receive(t, fmt.Sprintf(bothSet, "Rejected"))
+	rig.receive(t, fmt.Sprintf(bothSet, "RebootRequired"))
 
 	rig.connect(t, basic(slotPassword), nil)
 }
