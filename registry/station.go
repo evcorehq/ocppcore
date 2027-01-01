@@ -83,6 +83,9 @@ type NetworkKey struct {
 type KeyChange struct {
 	// MessageID is the message ID of the CALL that carries the password.
 	MessageID string
+	// Action is the Action of that CALL, such as SetVariables. Empty: an older
+	// version of ocppcore stored the change.
+	Action string
 	// Slot is the configurationSlot of the network profile that gets the
 	// password. Empty: the password is for the whole station.
 	Slot string
@@ -99,6 +102,8 @@ type KeyChange struct {
 type ProfileChange struct {
 	// MessageID is the message ID of the CALL that carries the profile.
 	MessageID string
+	// Action is the Action of that CALL, as in [KeyChange].
+	Action string
 	// Slot is the configurationSlot of the network profile that gets the
 	// security profile, or empty.
 	Slot string
@@ -242,7 +247,7 @@ func (s Station) SetCertificateSubject(
 	return s
 }
 
-// ProposeKey opens a change of a password, sent in the CALL messageID. The slot
+// ProposeKey opens a change of a password, sent in call. The slot
 // names the network profile that gets the password. It is empty for the
 // password of the whole station. A change with the same message ID and slot is
 // the same one, so the new one takes its place.
@@ -254,16 +259,18 @@ func (s Station) SetCertificateSubject(
 //
 // ProposeKey opens no change when [Station.CanProposeKey] returns false.
 func (s Station) ProposeKey(
-	messageID, slot string,
+	call Call,
+	slot string,
 	key ocppsecurity.KeyHash,
 ) Station {
 	if key == noKey && !s.hasSlotKey(slot) ||
-		!s.CanProposeKey(messageID, slot) {
+		!s.CanProposeKey(call.MessageID, slot) {
 		return s
 	}
 
 	s.KeyChanges = putChange(s.KeyChanges, KeyChange{
-		MessageID: messageID, Slot: slot, ActiveSlot: s.ActiveSlot, Key: key,
+		MessageID: call.MessageID, Action: call.Action,
+		Slot: slot, ActiveSlot: s.ActiveSlot, Key: key,
 	})
 
 	return s
@@ -274,8 +281,9 @@ func (s Station) ProposeKey(
 // station can have stored the password of any of them, also when its answer got
 // lost (A01.FR.03), so none of them may go for a new one.
 //
-// The changes end when the station connects with one of them, when it accepts
-// or refuses them, and with [Station.SetKey].
+// The changes end when the station connects with one of them, when it refuses
+// them, and with [Station.SetKey]. A change that the station accepts ends the
+// older ones.
 func (s Station) CanProposeKey(messageID, slot string) bool {
 	others := without(s.KeyChanges, func(open KeyChange) bool {
 		return open.Slot != slot || open.MessageID == messageID
@@ -284,16 +292,16 @@ func (s Station) CanProposeKey(messageID, slot string) bool {
 	return len(others) < maxChanges
 }
 
-// ProposeProfile opens a change of the security profile, sent in the CALL
-// messageID. The slot names the network profile that gets it, or is empty. A
-// change with the same message ID and slot is the same one, so the new one
-// takes its place.
+// ProposeProfile opens a change of the security profile, sent in call. The slot
+// names the network profile that gets it, or is empty. A change with the same
+// message ID and slot is the same one, so the new one takes its place.
 //
 // It opens no change to the profile that the station has, or to a lower one: a
 // station never goes back to a lower profile (OCPP 1.6 A05.FR.09; OCPP 2.0.1
 // and 2.1 A05.FR.07), so the registry must not let it connect with one.
 func (s Station) ProposeProfile(
-	messageID, slot string,
+	call Call,
+	slot string,
 	profile ocppsecurity.Profile,
 ) Station {
 	if profile <= s.SecurityProfile {
@@ -301,39 +309,76 @@ func (s Station) ProposeProfile(
 	}
 
 	s.ProfileChanges = withoutOldest(putChange(s.ProfileChanges, ProfileChange{
-		MessageID: messageID, Slot: slot, Profile: profile,
+		MessageID: call.MessageID, Action: call.Action,
+		Slot: slot, Profile: profile,
 	}), slot)
 
 	return s
 }
 
-// Accept applies the change of the station's password that the CALL messageID
-// carried, after the station accepted it. The old password is no longer right
-// (A01.FR.03). Neither is the one of the network profile that the station used
-// when it got the CALL: the station clears it (OCPP 2.1, B09.FR.27). A later
-// change of the password stays open: the station has not answered it.
+// Accept applies the changes of a password that the CALL messageID carried,
+// after the station accepted the CALL. Accept changes nothing when it carried
+// none.
 //
-// It also ends the password of a network profile that the CALL takes away: the
-// station has stored the profile without it (OCPP 2.1, B09.FR.01).
-//
-// The other changes stay open until the station connects with the new value.
-// The station goes back to the old profile when it cannot use the new one (OCPP
-// 1.6 A05.FR.08), and it uses the password of a network profile only with that
-// profile (OCPP 2.1, B09.FR.18). An older change of the same network profile
-// ends: the station has stored the new one in its place. Accept changes nothing
-// when the CALL carried neither.
+// When the CALL carried the password of the whole station, Accept applies only
+// that one, as [Station.AcceptKey] does. Such a CALL has one answer for each
+// password (OCPP 2.1, SetVariables), and the station can have refused the other
+// ones: "the CSMS SHALL keep accepting the old credentials" (A01.FR.04).
 func (s Station) Accept(messageID string) Station {
-	s.KeyChanges = withoutReplaced(s.KeyChanges, messageID)
+	var slots []string
 
-	index := slices.IndexFunc(s.KeyChanges, func(change KeyChange) bool {
-		return change.MessageID == messageID &&
-			(change.Slot == "" || change.Key == noKey)
+	for _, change := range s.KeyChanges {
+		if change.MessageID == messageID {
+			slots = append(slots, change.Slot)
+		}
+	}
+
+	if slices.Contains(slots, "") {
+		return s.AcceptKey(messageID, "")
+	}
+
+	for _, slot := range slots {
+		s = s.AcceptKey(messageID, slot)
+	}
+
+	return s
+}
+
+// AcceptKey applies the change of the password of one slot that the CALL
+// messageID carried, after the station accepted it. The older changes of the
+// slot end: the station has stored the new password in their place. The later
+// ones stay open: the station has not answered them.
+//
+// The slot is empty for the password of the whole station. The old password is
+// then no longer right (A01.FR.03). Neither is the one of the network profile
+// that the station used when it got the CALL: the station clears it (OCPP 2.1,
+// B09.FR.27).
+//
+// A new password of a network profile stays open until the station connects
+// with it. The station uses it only with that profile (OCPP 2.1, B09.FR.18),
+// and it goes back to the old profile when it cannot use the new one (OCPP 1.6
+// A05.FR.08). But a password that the CALL takes away is over: the station has
+// stored the profile without it (OCPP 2.1, B09.FR.01).
+func (s Station) AcceptKey(messageID, slot string) Station {
+	index := slices.IndexFunc(s.KeyChanges, func(open KeyChange) bool {
+		return open.MessageID == messageID && open.Slot == slot
 	})
 	if index < first {
 		return s
 	}
 
-	return s.applyKey(index)
+	if slot == "" || s.KeyChanges[index].Key == noKey {
+		return s.applyKey(index)
+	}
+
+	s.KeyChanges = slices.Concat(
+		without(s.KeyChanges[:index], func(older KeyChange) bool {
+			return older.Slot == slot
+		}),
+		s.KeyChanges[index:],
+	)
+
+	return s
 }
 
 // Discard ends every change that the CALL messageID carried, after the station
@@ -622,27 +667,6 @@ func putChange[C change](changes []C, added C) []C {
 	}
 
 	return append(changes, added)
-}
-
-// withoutReplaced returns the changes without those that the CALL messageID
-// replaced: the older ones of a network profile that the CALL also changes.
-func withoutReplaced(changes []KeyChange, messageID string) []KeyChange {
-	var kept []KeyChange
-
-	for index, open := range changes {
-		replaced := open.Slot != "" && open.MessageID != messageID &&
-			slices.ContainsFunc(
-				changes[index+next:], func(later KeyChange) bool {
-					return later.MessageID == messageID &&
-						later.Slot == open.Slot
-				},
-			)
-		if !replaced {
-			kept = append(kept, open)
-		}
-	}
-
-	return kept
 }
 
 // withoutOldest returns the changes without the oldest one of slot whose

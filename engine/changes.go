@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/evcorehq/ocppcore"
 	"github.com/evcorehq/ocppcore/registry"
 	"github.com/evcorehq/ocppsecurity"
 )
@@ -26,6 +28,9 @@ var errLowerProfile = fmt.Errorf(
 	ErrInvalidCall,
 )
 
+// noChange is the index of a change that is not in a list.
+const noChange = -1
+
 // changes keeps the changes of passwords and security profiles that the CSMS
 // sends to the stations of every version, in the station registry.
 type changes struct {
@@ -37,7 +42,9 @@ type changes struct {
 // many open changes.
 func (c changes) proposeKey(
 	ctx context.Context,
-	identity, messageID, slot string,
+	identity string,
+	call registry.Call,
+	slot string,
 	hash ocppsecurity.KeyHash,
 ) error {
 	var refused error
@@ -45,13 +52,13 @@ func (c changes) proposeKey(
 	err := c.stations.Update(ctx, identity,
 		func(station registry.Station) registry.Station {
 			refused = nil
-			if !station.CanProposeKey(messageID, slot) {
+			if !station.CanProposeKey(call.MessageID, slot) {
 				refused = ErrTooManyPasswords
 
 				return station
 			}
 
-			return station.ProposeKey(messageID, slot, hash)
+			return station.ProposeKey(call, slot, hash)
 		},
 	)
 
@@ -65,7 +72,9 @@ func (c changes) proposeKey(
 // ends every other change that the same CALL opened.
 func (c changes) proposeProfile(
 	ctx context.Context,
-	identity, messageID, slot string,
+	identity string,
+	call registry.Call,
+	slot string,
 	profile ocppsecurity.Profile,
 ) error {
 	var refused error
@@ -74,10 +83,10 @@ func (c changes) proposeProfile(
 		func(station registry.Station) registry.Station {
 			refused = checkProfile(station, profile)
 			if refused != nil {
-				return station.Discard(messageID)
+				return station.Discard(call.MessageID)
 			}
 
-			return station.ProposeProfile(messageID, slot, profile)
+			return station.ProposeProfile(call, slot, profile)
 		},
 	)
 	if refused != nil {
@@ -106,26 +115,66 @@ func checkProfile(
 	}
 }
 
-// setsPassword reports whether the CALL messageID opened a change of the
-// password of the whole station.
-func (c changes) setsPassword(
+// credentialActions returns the Actions that change a credential in OCPP 2.0.1
+// and 2.1.
+func credentialActions() []string {
+	return []string{setVariables, setNetworkProfile}
+}
+
+// answerable returns the Actions of OCPP 2.0.1 or 2.1 that the CALL can have:
+// its own, or the one that the open change knows when the session does not know
+// the CALL any more. An answer in the form of another Action is a wrong one,
+// and ends nothing.
+//
+// A change of an older version of ocppcore has no Action. Its answer tells
+// which one it was, because the types of the two differ.
+func (c changes) answerable(
 	ctx context.Context,
-	identity, messageID string,
-) (bool, error) {
+	identity string,
+	call ocppcore.PendingCall,
+) ([]string, error) {
+	if call.Action != unknownAction {
+		return []string{call.Action}, nil
+	}
+
 	station, err := c.stations.Station(ctx, identity)
 	if errors.Is(err, registry.ErrUnknownStation) {
-		return false, nil
+		return nil, nil
 	}
 
 	if err != nil {
-		return false, fmt.Errorf(wrapEngine, err)
+		return nil, fmt.Errorf(wrapEngine, err)
 	}
 
-	return slices.ContainsFunc(
+	action := actionOf(station, call.MessageId)
+	if action == unknownAction {
+		return credentialActions(), nil
+	}
+
+	return []string{action}, nil
+}
+
+// actionOf returns the Action of the CALL messageID that opened a change, or
+// unknownAction. A SetNetworkProfile never changes the password of the whole
+// station, so a CALL that did is a SetVariables.
+func actionOf(station registry.Station, messageID string) string {
+	key := slices.IndexFunc(
 		station.KeyChanges, func(change registry.KeyChange) bool {
-			return change.MessageID == messageID && change.Slot == wholeStation
+			return change.MessageID == messageID &&
+				(change.Action != unknownAction || change.Slot == wholeStation)
 		},
-	), nil
+	)
+	if key != noChange {
+		return cmp.Or(station.KeyChanges[key].Action, setVariables)
+	}
+
+	for _, change := range station.ProfileChanges {
+		if change.MessageID == messageID {
+			return change.Action
+		}
+	}
+
+	return unknownAction
 }
 
 // accept ends a change that the station accepted.
@@ -136,6 +185,19 @@ func (c changes) accept(
 	return c.settle(ctx, identity,
 		func(station registry.Station) registry.Station {
 			return station.Accept(messageID)
+		},
+	)
+}
+
+// acceptKey ends the older changes of the password of slot, after the station
+// accepted this one.
+func (c changes) acceptKey(
+	ctx context.Context,
+	identity, messageID, slot string,
+) error {
+	return c.settle(ctx, identity,
+		func(station registry.Station) registry.Station {
+			return station.AcceptKey(messageID, slot)
 		},
 	)
 }

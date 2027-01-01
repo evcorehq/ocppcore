@@ -10,7 +10,7 @@ require (
 	github.com/evcorehq/ocpp201 v0.8.2-0.20270101132309-0e4ad42d4e3d
 	github.com/evcorehq/ocpp201j v1.2.4-0.20270101131858-7b57aa7cda7c
 	github.com/evcorehq/ocpp201messages v1.1.3
-	github.com/evcorehq/ocpp21 v0.8.2-0.20270101132313-f290b23927ae
+	github.com/evcorehq/ocpp21 v0.8.2-0.20270101200031-48f4d337c6cd
 	github.com/evcorehq/ocpp21j v1.2.3-0.20270101131858-2f556a933bdd
 	github.com/evcorehq/ocpp21messages v1.2.2
 	github.com/evcorehq/ocppsecurity v0.3.1-0.20270101131858-5682de2e7bae

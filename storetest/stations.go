@@ -91,15 +91,15 @@ func checkUpdate(t *testing.T, store registry.Store) {
 		SetCertificateSubject(ocppsecurity.StationSubject{
 			SerialNumber: "SN-0001", OrganizationName: "Example CPO",
 		}).
-		ProposeKey("change-0", slot, hash).
-		ProposeKey("change-1", "", hash).
-		ProposeKey("change-2", "", hash).
-		ProposeKey("change-5", slot, ocppsecurity.KeyHash{}).
-		ProposeProfile("change-3", slot, ocppsecurity.ProfileTLSBasic)
+		ProposeKey(call("change-0"), slot, hash).
+		ProposeKey(call("change-1"), "", hash).
+		ProposeKey(call("change-2"), "", hash).
+		ProposeKey(call("change-5"), slot, ocppsecurity.KeyHash{}).
+		ProposeProfile(call("change-3"), slot, ocppsecurity.ProfileTLSBasic)
 	want.Subprotocol = engine.OCPP21
 	want.NetworkKeys = []registry.NetworkKey{{Slot: "2", Key: hash}}
 	want.ActiveSlot = "2"
-	want = want.ProposeKey("change-4", "", hash)
+	want = want.ProposeKey(call("change-4"), "", hash)
 
 	expectOK(t, update, store.Update(t.Context(), stationLower,
 		func(registry.Station) registry.Station { return want }))
@@ -165,4 +165,9 @@ func checkPages(t *testing.T, store registry.Store) {
 	}
 
 	expectf(t, slices.Equal(got, want), "stations = %q, want %q", got, want)
+}
+
+// call returns the CALL with the message ID. The store must keep its Action.
+func call(messageID string) registry.Call {
+	return registry.Call{MessageID: messageID, Action: "SetVariables"}
 }

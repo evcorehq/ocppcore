@@ -20,6 +20,18 @@ with the section names of Conventional Changelog. The project follows
   when 4 others wait for the answer of the station.
   `registry.Station.ProposeKey` then opens no change.
   ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+- `registry.Station.ProposeKey` and `ProposeProfile` take a `registry.Call`: the
+  message ID and the Action of the CALL. `registry.KeyChange` and
+  `registry.ProfileChange` have the new field `Action`, and a store must keep it.
+  A change that an older version stored has none, and still ends with its answer.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
+- The caller of `engine.Engine.Send` must call `Discard` when Send returns an
+  error and the CALL does not go out. Send no longer ends the password that it
+  opened: another process can have sent the same CALL, and the station was then
+  locked out.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
+- The module needs ocpp21 with `credentials.Store.AcceptBasicAuthPassword`.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
 
 ### Features
 
@@ -30,6 +42,8 @@ with the section names of Conventional Changelog. The project follows
 - `registry.Station.CanProposeKey` reports whether the station can take a new
   password.
   ([#46](https://github.com/evcorehq/ocppcore/pull/46))
+- `registry.Station.AcceptKey` takes the answer for the password of one slot.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
 
 ### Bug Fixes
 
@@ -56,9 +70,6 @@ with the section names of Conventional Changelog. The project follows
   station (E13.FR.02), and a repeated wrong serialNumber gives its fault again
   (B01.FR.12).
   ([#44](https://github.com/evcorehq/ocppcore/pull/44))
-- `engine.Engine.Send` takes back the password that it opened when it fails
-  halfway.
-  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
 - The fault for a CALLRESULTERROR no longer has its errorDescription. The
   station writes that text, and it can quote a secret value.
   ([#44](https://github.com/evcorehq/ocppcore/pull/44))
@@ -71,6 +82,20 @@ with the section names of Conventional Changelog. The project follows
   store refuses a repeated message ID with `ErrDuplicateMessageId` or
   `ErrConflict`. A store that breaks these rules now fails its tests.
   ([#47](https://github.com/evcorehq/ocppcore/pull/47))
+- A station that refuses the new password of a network profile keeps the one that
+  it accepted before (A01.FR.04). Before, that one ended when the station accepted
+  a new password for itself in the same SetVariables.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
+- Accepted passwords of a network profile no longer use up the limit of 4 open
+  ones. Before, SetVariables and SetNetworkProfile for that profile failed after
+  4 of them.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
+- A late answer in the form of another Action ends no password and no security
+  profile.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
+- The error for a CALL that breaks several rules names them on one line. Before,
+  ocpp showed only the first one to the CSMS.
+  ([#53](https://github.com/evcorehq/ocppcore/pull/53))
 
 ### Documentation
 

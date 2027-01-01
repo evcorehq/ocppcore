@@ -51,8 +51,8 @@ func TestMemory_SharesNoList(t *testing.T) {
 	noError(err)
 
 	given := registry.New(memoryStation).
-		ProposeKey(kept, "", hash).
-		ProposeProfile(kept, "", ocppsecurity.ProfileBasic)
+		ProposeKey(call(kept), "", hash).
+		ProposeProfile(call(kept), "", ocppsecurity.ProfileBasic)
 	given.NetworkKeys = []registry.NetworkKey{{Slot: kept, Key: hash}}
 
 	noError(store.Create(t.Context(), given))
@@ -113,4 +113,9 @@ func TestMemory_CanceledContext(t *testing.T) {
 			t.Errorf("%s: %v, want context.Canceled", name, err)
 		}
 	}
+}
+
+// call returns the CALL with the message ID.
+func call(messageID string) registry.Call {
+	return registry.Call{MessageID: messageID, Action: "SetVariables"}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/evcorehq/ocpp16/outbound"
 	"github.com/evcorehq/ocpp16j"
 	"github.com/evcorehq/ocppcore"
+	"github.com/evcorehq/ocppcore/registry"
 	"github.com/evcorehq/ocppsecurity"
 )
 
@@ -278,6 +279,11 @@ func encode16(message ocpp16j.Message) ([]byte, error) {
 // station registry.
 type credentials16 version16
 
+// changeOf16 returns the CALL that makes a change in OCPP 1.6.
+func changeOf16(messageID string) registry.Call {
+	return registry.Call{MessageID: messageID, Action: changeConfiguration}
+}
+
 // ProposeAuthorizationKey implements credentials.Store.
 func (c credentials16) ProposeAuthorizationKey(
 	ctx context.Context,
@@ -286,7 +292,7 @@ func (c credentials16) ProposeAuthorizationKey(
 	hash ocppsecurity.KeyHash,
 ) error {
 	return c.changes.proposeKey(
-		ctx, string(identity), messageId, wholeStation, hash,
+		ctx, string(identity), changeOf16(messageId), wholeStation, hash,
 	)
 }
 
@@ -298,7 +304,7 @@ func (c credentials16) ProposeSecurityProfile(
 	profile ocppsecurity.Profile,
 ) error {
 	return c.changes.proposeProfile(
-		ctx, string(identity), messageId, wholeStation, profile,
+		ctx, string(identity), changeOf16(messageId), wholeStation, profile,
 	)
 }
 

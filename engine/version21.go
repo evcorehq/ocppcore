@@ -14,6 +14,7 @@ import (
 	"github.com/evcorehq/ocpp21j"
 	"github.com/evcorehq/ocpp21messages/bootnotification"
 	"github.com/evcorehq/ocppcore"
+	"github.com/evcorehq/ocppcore/registry"
 	"github.com/evcorehq/ocppsecurity"
 )
 
@@ -218,7 +219,7 @@ func (v version21) allowed(
 	case errors.Is(err, dispatch.ErrNotAccepted):
 		return fmt.Errorf(wrapBoth, ErrNotAccepted, err)
 	case errors.Is(err, dispatch.ErrInvalidCall):
-		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
+		return fmt.Errorf(wrapBoth, ErrInvalidCall, oneLineError{err})
 	default:
 		//nolint:wrapcheck // the Dispatcher names its faults.
 		return err
@@ -236,7 +237,9 @@ func (v version21) opens(
 		return err
 	}
 
-	err = credentials.Sending(credentials21(v))(ctx, station, request)
+	err = credentials.Sending(credentials21{
+		changes: v.changes, action: request.Action().String(),
+	})(ctx, station, request)
 	if errors.Is(err, credentials.ErrInvalidValue) {
 		return fmt.Errorf(wrapBoth, ErrInvalidCall, err)
 	}
@@ -270,14 +273,16 @@ func (v version21) answered(
 		return err
 	}
 
-	actions, err := v.answerable(ctx, identity, call)
+	actions, err := v.changes.answerable(ctx, identity, call)
 	if err != nil {
 		return err
 	}
 
 	for _, action := range actions {
-		err = credentials.Answered(credentials21(v))(
-			ctx, station, action, call.MessageId, message,
+		err = credentials.Answered(credentials21{
+			changes: v.changes, action: action,
+		})(
+			ctx, station, ocpp21j.Action(action), call.MessageId, message,
 		)
 		if err != nil {
 			return err
@@ -288,36 +293,6 @@ func (v version21) answered(
 	return v.dispatcher(time.Time{}).Answered(
 		ctx, station, ocpp21j.Action(call.Action), message,
 	)
-}
-
-// answerable returns the Actions that the CALL can have: its own, or the ones
-// that change a credential when the session does not know the CALL any more.
-// The answer tells which one it was, because the types of the two differ. But a
-// SetNetworkProfile never changes the password of the whole station. So when
-// the CALL did, an answer of that type is a wrong one, and ends nothing.
-func (v version21) answerable(
-	ctx context.Context,
-	identity string,
-	call ocppcore.PendingCall,
-) ([]ocpp21j.Action, error) {
-	if call.Action != unknownAction {
-		return []ocpp21j.Action{ocpp21j.Action(call.Action)}, nil
-	}
-
-	setsPassword, err := v.changes.setsPassword(
-		ctx, identity, call.MessageId,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	if setsPassword {
-		return []ocpp21j.Action{ocpp21j.ActionSetVariables}, nil
-	}
-
-	return []ocpp21j.Action{
-		ocpp21j.ActionSetVariables, ocpp21j.ActionSetNetworkProfile,
-	}, nil
 }
 
 // refuse implements version: "The Charging Station/CSMS SHALL respond with a
@@ -472,7 +447,11 @@ func parsed21[M ocpp21j.Message](
 
 // credentials21 keeps the password and profile changes of OCPP 2.1 in the
 // station registry.
-type credentials21 version21
+type credentials21 struct {
+	changes changes
+	// action is the Action of the CALL that makes the change.
+	action string
+}
 
 // ProposeBasicAuthPassword implements credentials.Store.
 func (c credentials21) ProposeBasicAuthPassword(
@@ -481,7 +460,9 @@ func (c credentials21) ProposeBasicAuthPassword(
 	messageId, slot string,
 	hash ocppsecurity.KeyHash,
 ) error {
-	return c.changes.proposeKey(ctx, identity.Value(), messageId, slot, hash)
+	return c.changes.proposeKey(ctx, identity.Value(), registry.Call{
+		MessageID: messageId, Action: c.action,
+	}, slot, hash)
 }
 
 // ProposeSecurityProfile implements credentials.Store.
@@ -492,7 +473,9 @@ func (c credentials21) ProposeSecurityProfile(
 	profile ocppsecurity.Profile,
 ) error {
 	return c.changes.proposeProfile(
-		ctx, identity.Value(), messageId, slot, profile,
+		ctx, identity.Value(), registry.Call{
+			MessageID: messageId, Action: c.action,
+		}, slot, profile,
 	)
 }
 
@@ -503,6 +486,15 @@ func (c credentials21) Accept(
 	messageId string,
 ) error {
 	return c.changes.accept(ctx, identity.Value(), messageId)
+}
+
+// AcceptBasicAuthPassword implements credentials.Store.
+func (c credentials21) AcceptBasicAuthPassword(
+	ctx context.Context,
+	identity ocpp21j.ChargingStationIdentity,
+	messageId, slot string,
+) error {
+	return c.changes.acceptKey(ctx, identity.Value(), messageId, slot)
 }
 
 // Discard implements credentials.Store.

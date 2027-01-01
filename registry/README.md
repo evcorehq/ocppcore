@@ -60,6 +60,8 @@ password of the station:
 
 - A password of a slot replaces the one of that slot only, once the station
   connects with it. The station can go back to its other network profiles.
+- `AcceptKey` takes the answer for one slot. It ends the older open passwords of
+  that slot, and of no other one.
 - A new password of the station clears the one of the slot that the station uses
   (B09.FR.27).
 - `SetKey` gives the station one password, and ends all the others.

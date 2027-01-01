@@ -80,7 +80,9 @@ func (h halfStations) Update(
 	return h.Store.Update(ctx, identity, change)
 }
 
-// A CALL that Send refuses never goes out, so its password opens nothing.
+// Another process can have sent the same CALL, so Send leaves its password open
+// when the registry fails. The caller ends it once it knows that the CALL does
+// not go out.
 func TestEngine_Send_failsHalfway(t *testing.T) {
 	t.Parallel()
 
@@ -95,5 +97,8 @@ func TestEngine_Send_failsHalfway(t *testing.T) {
 		ocppsecurity.ProfileTLSBasic,
 	))
 	wantError(t, err, errStore)
+	rig.wantPasswords(t, oldPassword, newPassword)
+
+	ok(t, rig.engine.Discard(t.Context(), station, messageID))
 	rig.wantPasswords(t, oldPassword)
 }
