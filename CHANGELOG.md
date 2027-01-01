@@ -67,6 +67,11 @@ with the section names of Conventional Changelog. The project follows
   profile (B09.FR.27).
   ([#44](https://github.com/evcorehq/ocppcore/pull/44))
 
+- `storetest` checks that two processes cannot both create a station, and that a
+  store refuses a repeated message ID with `ErrDuplicateMessageId` or
+  `ErrConflict`. A store that breaks these rules now fails its tests.
+  ([#47](https://github.com/evcorehq/ocppcore/pull/47))
+
 ### Documentation
 
 - The testing guide names PostgreSQL 16, the oldest version that EVCore supports,

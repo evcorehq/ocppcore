@@ -303,8 +303,9 @@ func TestStation_ProposeAgainKeepsOrder(t *testing.T) {
 	}
 }
 
-// A CALL with a lower profile opens no door: the station never goes back
-// (A05.FR.09), and profile 0 would let anyone in.
+// A CALL with a lower profile opens no door: the station never goes back (OCPP
+// 1.6 A05.FR.09; OCPP 2.0.1 and 2.1 A05.FR.07), and profile 0 would let anyone
+// in.
 func TestStation_LowerProfile(t *testing.T) {
 	t.Parallel()
 
@@ -343,8 +344,9 @@ func TestStation_StoredLowerProfile(t *testing.T) {
 	}
 }
 
-// A station that connects with a new profile keeps the later change to a
-// higher one, and loses the one to a lower one (A05.FR.09).
+// A station that connects with a new profile keeps the later change to a higher
+// one, and loses the one to a lower one (OCPP 1.6 A05.FR.09; OCPP 2.0.1 and 2.1
+// A05.FR.07).
 func TestStation_LaterProfileStaysOpen(t *testing.T) {
 	t.Parallel()
 
@@ -396,9 +398,9 @@ func TestStation_UnknownChange(t *testing.T) {
 	}
 }
 
-// After Accepted the station can still come back with its old profile
-// (A05.FR.08). Once it connected with the new one, the old one is refused
-// (A05.FR.09).
+// After Accepted the station can still come back with its old profile (OCPP 1.6
+// A05.FR.08). Once it connected with the new one, the old one is refused (OCPP
+// 1.6 A05.FR.09; OCPP 2.0.1 and 2.1 A05.FR.07).
 func TestStation_ProfileChange(t *testing.T) {
 	t.Parallel()
 
@@ -421,7 +423,7 @@ func TestStation_ProfileChange(t *testing.T) {
 }
 
 // A station that goes to profile 3 connects with its certificate, and can no
-// longer use its password (A05.FR.09).
+// longer use its password (OCPP 1.6 A05.FR.09; OCPP 2.0.1 and 2.1 A05.FR.07).
 func TestStation_ProfileToCertificate(t *testing.T) {
 	t.Parallel()
 

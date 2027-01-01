@@ -13,7 +13,7 @@ What belongs here: every rule of the OCPP spec that more than one version has.
 
 | Package | What it holds |
 | --- | --- |
-| `ocppcore` | The session: the rules of OCPP-J section 4.1. One CALL in flight per direction per connection (4.1.1), the timeout of a CALL (4.1.1), message IDs unique per sender and connection (4.1.4). It parses no message and never names an Action |
+| `ocppcore` | The session: the rules of OCPP-J section 4.1. One CALL in flight per direction per connection (4.1.1), the timeout of a CALL (4.1.1), message IDs, remembered per sender and connection (4.1.4). It parses no message and never names an Action |
 | `engine` | One engine that serves OCPP 1.6, 2.0.1 and 2.1, and the rules that the versions share |
 | `registry` | The password and the security profile of each station, and who may connect |
 | `storetest` | The checks for the stores of a database |

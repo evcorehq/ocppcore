@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evcorehq/ocpp16/chargepoint"
+	dispatch16 "github.com/evcorehq/ocpp16/dispatch"
 	memstore16 "github.com/evcorehq/ocpp16/memstore"
 	chargingstation201 "github.com/evcorehq/ocpp201/chargingstation"
 	memstore201 "github.com/evcorehq/ocpp201/memstore"
@@ -71,9 +73,8 @@ const (
 	cleared    = `[3,"19223201",{"status":"Accepted"}]`
 	accepted   = "Accepted"
 
-	// noChange and oneChange count the open changes of the profile.
-	noChange  = 0
-	oneChange = 1
+	none = 0
+	one  = 1
 
 	answerIs = "Answer = %s"
 )
@@ -647,7 +648,7 @@ func TestEngine_securityProfile(t *testing.T) {
 		current, err := rig.stations.Station(t.Context(), station)
 		ok(t, err)
 
-		if len(current.ProfileChanges) != oneChange ||
+		if len(current.ProfileChanges) != one ||
 			current.SecurityProfile != ocppsecurity.ProfileNone {
 			t.Errorf("station = %+v, want an open change", current)
 		}
@@ -683,10 +684,39 @@ func TestEngine_noHigherSecurityProfile(t *testing.T) {
 		current, err := rig.stations.Station(t.Context(), station)
 		ok(t, err)
 
-		if len(current.ProfileChanges) != noChange {
+		if len(current.ProfileChanges) != none {
 			t.Errorf("changes = %+v, want none", current.ProfileChanges)
 		}
 	})
+}
+
+// The station of OCPP 2.1 rejects the SecurityProfile of one network profile.
+func TestEngine_rejectedSecurityProfile(t *testing.T) {
+	t.Parallel()
+
+	const variable = `"component":{"name":"NetworkConfiguration",` +
+		`"instance":"1"},"variable":{"name":"SecurityProfile"}`
+
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
+	ok(t, rig.send(t, `[2,"19223201","SetVariables",{"setVariableData":[{`+
+		variable+`,"attributeValue":"2"}]}]`))
+	rig.wantProfileChanges(t, one)
+
+	rig.receive(t, `[3,"19223201",{"setVariableResult":[{`+
+		variable+`,"attributeStatus":"Rejected"}]}]`)
+	rig.wantProfileChanges(t, none)
+}
+
+func (r *rig) wantProfileChanges(t *testing.T, want int) {
+	t.Helper()
+
+	current, err := r.stations.Station(t.Context(), station)
+	ok(t, err)
+
+	if len(current.ProfileChanges) != want {
+		t.Errorf("changes = %+v, want %d", current.ProfileChanges, want)
+	}
 }
 
 // A network profile of OCPP 2.1 can hold a new password too. When Send refuses
@@ -694,23 +724,17 @@ func TestEngine_noHigherSecurityProfile(t *testing.T) {
 func TestEngine_refusedProfileOpensNoPassword(t *testing.T) {
 	t.Parallel()
 
-	forEach(t, func(t *testing.T, version protocol, rig rig) {
-		t.Helper()
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
 
-		if version.name != engine.OCPP21 {
-			return
-		}
-
-		rig.receive(t, version.boot)
-
-		call := strings.ReplaceAll(version.setProfile, `"messageTimeout"`,
-			`"basicAuthPassword":"`+newPassword+`","messageTimeout"`)
-		err := rig.send(t, fmt.Sprintf(
-			call, ocppsecurity.ProfileTLSClientCertificate,
-		))
-		wantError(t, err, engine.ErrInvalidCall)
-		rig.wantPasswords(t, oldPassword)
-	})
+	call := fmt.Sprintf(
+		setProfile2, `"basicAuthPassword":"`+newPassword+`",`,
+	)
+	err := rig.send(t, fmt.Sprintf(
+		call, ocppsecurity.ProfileTLSClientCertificate,
+	))
+	wantError(t, err, engine.ErrInvalidCall)
+	rig.wantPasswords(t, oldPassword)
 }
 
 // The caller of Read can use its buffer again.
@@ -844,7 +868,10 @@ func (r *rig) connect(t *testing.T, authorization string, want error) {
 func TestEngine_Send_tooManyPasswords(t *testing.T) {
 	t.Parallel()
 
-	const limit = 4
+	const (
+		limit = 4
+		tried = limit + 1
+	)
 
 	forEach(t, func(t *testing.T, version protocol, rig rig) {
 		t.Helper()
@@ -863,7 +890,7 @@ func TestEngine_Send_tooManyPasswords(t *testing.T) {
 			t.Errorf("Outbox = %+v, want %+v", rig.session.Outbox, before)
 		}
 
-		if got := rig.countAdmitted(t, limit+oneChange); got != limit {
+		if got := rig.countAdmitted(t, tried); got != limit {
 			t.Errorf("the station can use %d passwords, want %d", got, limit)
 		}
 	})
@@ -1169,7 +1196,17 @@ func TestEngine_resultError21(t *testing.T) {
 	}
 }
 
-// downStore201 and downStore21 cannot load a Charging Station.
+// downStore16, downStore201 and downStore21 cannot load a station.
+type downStore16 struct{ dispatch16.Store }
+
+func (downStore16) ChargePoint(
+	context.Context, chargepoint.Identity,
+) (chargepoint.ChargePoint, error) {
+	var none chargepoint.ChargePoint
+
+	return none, errStore
+}
+
 type downStore201 struct{ store201.Store }
 
 func (downStore201) ChargingStation(
@@ -1204,12 +1241,9 @@ func TestEngine_storeFails(t *testing.T) {
 	t.Parallel()
 
 	for _, version := range protocols() {
-		if version.name == engine.OCPP16 {
-			continue
-		}
-
 		rig := newRig(t, version.name)
 		config := memoryConfig(rig.stations)
+		config.Store16 = downStore16{Store: nil}
 		config.Store201 = downStore201{Store: nil}
 		config.Store21 = downStore21{Store: nil}
 		rig.engine = engine.New(config)
@@ -1217,8 +1251,11 @@ func TestEngine_storeFails(t *testing.T) {
 		step := rig.receive(t, version.boot)
 		wantError(t, step.Fault, errStore)
 
-		// The station may send the CALL again with the same message ID.
-		if step.Answer.ErrorCode != "InternalError" || step.Taken != nil {
+		// In OCPP 2.x the station may send the CALL again with the same
+		// message ID.
+		taken := version.name == engine.OCPP16
+		if step.Answer.ErrorCode != "InternalError" ||
+			(step.Taken != nil) != taken {
 			t.Errorf(answerIs, step.Answer.Frame)
 		}
 
@@ -1265,8 +1302,12 @@ func TestEngine_badIdentity(t *testing.T) {
 
 		_, err := rig.engine.Receive(t.Context(), rig.session,
 			rig.read(t, version.boot), time.Now())
-		if err == nil {
-			t.Errorf("%s: a CALL of a:b was handled", version.name)
+
+		want := ocpp201j.ErrInvalidChargingStationIdentity
+		if version.name == engine.OCPP21 {
+			want = ocpp21j.ErrInvalidChargingStationIdentity
 		}
+
+		wantError(t, err, want)
 	}
 }

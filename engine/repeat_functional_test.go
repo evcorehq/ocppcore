@@ -39,9 +39,9 @@ func TestEngine_Repeat(t *testing.T) {
 		session, err := rig.engine.Repeat(written, rig.read(t, version.boot))
 		ok(t, err)
 
-		want := oneChange
+		want := one
 		if version.name == engine.OCPP16 {
-			want = noChange
+			want = none
 		}
 
 		_, again := session.Flush(time.Now())
@@ -69,14 +69,14 @@ func TestEngine_Repeat_currentTime(t *testing.T) {
 		sent := timeOf(t, frame)
 
 		// The first answer is old.
-		answer := &rig.session.Outbox[len(rig.session.Outbox)-oneChange]
+		answer := &rig.session.Outbox[len(rig.session.Outbox)-one]
 		answer.Frame = strings.ReplaceAll(frame, sent, old)
 
 		start := time.Now().Truncate(time.Second)
 		session, err := rig.engine.Repeat(rig.session, rig.read(t, call))
 		ok(t, err)
 
-		again := session.Outbox[len(session.Outbox)-oneChange].Frame
+		again := session.Outbox[len(session.Outbox)-one].Frame
 		current := timeOf(t, again)
 
 		repeated, err := time.Parse(time.RFC3339, current)
@@ -122,7 +122,7 @@ func TestEngine_Repeat_sameAnswer(t *testing.T) {
 		session, err := rig.engine.Repeat(rig.session, rig.read(t, call))
 		ok(t, err)
 
-		again := session.Outbox[len(session.Outbox)-oneChange].Frame
+		again := session.Outbox[len(session.Outbox)-one].Frame
 		if again != string(answer.Frame) {
 			t.Errorf(answerIs, again)
 		}
@@ -170,7 +170,7 @@ func TestEngine_dropsQueuedCalls(t *testing.T) {
 
 		// The CALL in flight and the ClearCache stay.
 		calls := step.Session.Unanswered()
-		kept := make([]string, noChange, len(calls))
+		kept := make([]string, none, len(calls))
 
 		for _, call := range calls {
 			kept = append(kept, call.MessageId)
@@ -201,7 +201,7 @@ func (r *rig) queue(t *testing.T, frame string) {
 func wantDropped(t *testing.T, step engine.Step, messageID string) {
 	t.Helper()
 
-	if len(step.Dropped) != oneChange {
+	if len(step.Dropped) != one {
 		t.Fatalf("Dropped = %+v, want one CALL", step.Dropped)
 	}
 
@@ -250,10 +250,9 @@ func TestEngine_currentTime(t *testing.T) {
 		)
 		ok(t, err)
 
-		_, text, _ := strings.Cut(string(step.Answer.Payload), `Time":"`)
-		text, _, _ = strings.Cut(text, `"`)
-
-		current, err := time.Parse(time.RFC3339, text)
+		current, err := time.Parse(
+			time.RFC3339, timeOf(t, string(step.Answer.Frame)),
+		)
 		ok(t, err)
 
 		if current.Before(start) {
@@ -276,7 +275,7 @@ func TestEngine_Repeat_waitingAnswer(t *testing.T) {
 	var frames []ocppcore.Outgoing
 
 	_, frames = session.Flush(time.Now())
-	if len(frames) != oneChange {
+	if len(frames) != one {
 		t.Errorf("answers = %+v, want one", frames)
 	}
 }

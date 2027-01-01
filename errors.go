@@ -22,11 +22,9 @@ var (
 		"ocppcore: no session for this station",
 	)
 
-	// ErrDuplicateMessageId means the message ID was already used by the
-	// same sender on the same connection. "A message ID for a CALL message
-	// MUST be different from all message IDs previously used by the same
-	// sender for CALL messages on the same WebSocket connection" (OCPP-J 1.6
-	// section 4.1.4).
+	// ErrDuplicateMessageId means the message ID was already used by the same
+	// sender on the same connection. [MessageKey] has the rule of each
+	// version.
 	ErrDuplicateMessageId = errors.New(
 		"ocppcore: message ID already used on this connection",
 	)

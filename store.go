@@ -72,11 +72,13 @@ type SessionStore interface {
 	Delete(ctx context.Context, identity, connectionId string) error
 }
 
-// MessageKey names one message ID used by one sender on one connection.
-// The message ID rule holds per sender and per WebSocket connection: "A
-// message ID for a CALL message MUST be different from all message IDs
-// previously used by the same sender for CALL messages on the same
-// WebSocket connection" (OCPP-J 1.6 section 4.1.4).
+// MessageKey names one message ID used by one sender on one connection. In OCPP
+// 1.6 a message ID must differ from all that the same sender used before "on
+// the same WebSocket connection" (OCPP-J 1.6 section 4.1.4). In OCPP 2.0.1 and
+// 2.1 it must differ from all used "on any WebSocket connection using the same
+// unique Charging Station identifier" (Part 4, section 4.1.4). A store
+// remembers the IDs of one connection on purpose, so that it does not grow for
+// ever: the caller makes the IDs of the CSMS unique.
 type MessageKey struct {
 	// Identity is the station identity.
 	Identity string

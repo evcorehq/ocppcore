@@ -56,9 +56,9 @@ type Session struct {
 	// Sent holds the last answers that the caller reported as written, oldest
 	// first. [Session.Repeat] sends one again.
 	Sent []Outgoing
-	// Revision counts the saves of the session. [SessionStore.Save] sets it,
-	// and refuses a Session with an older one, so that two processes never
-	// save over each other. Zero means that the Session was never saved.
+	// Revision identifies the last save of the session. [SessionStore.Save]
+	// sets it, and refuses a Session with an older one, so that two processes
+	// never save over each other. Zero means that the Session was never saved.
 	Revision int64
 }
 
@@ -182,9 +182,7 @@ func (s Session) Enqueue(
 	}
 
 	if s.ToStation.MessageId == call.MessageId ||
-		slices.ContainsFunc(s.Outbox, func(out Outgoing) bool {
-			return out.Call && out.MessageId == call.MessageId
-		}) {
+		slices.ContainsFunc(s.Outbox, isCall(call.MessageId)) {
 		return s, ErrDuplicateMessageId
 	}
 
@@ -203,14 +201,11 @@ func (s Session) Enqueue(
 // taken back: it stays in flight until [Session.Resolve] or
 // [Session.Expire] ends it. On an error the returned Session is s.
 func (s Session) Cancel(messageId string) (Session, error) {
-	isCall := func(out Outgoing) bool {
-		return out.Call && out.MessageId == messageId
-	}
-	if !slices.ContainsFunc(s.Outbox, isCall) {
+	if !slices.ContainsFunc(s.Outbox, isCall(messageId)) {
 		return s, ErrNoPendingCall
 	}
 
-	s.Outbox = slices.DeleteFunc(slices.Clone(s.Outbox), isCall)
+	s.Outbox = slices.DeleteFunc(slices.Clone(s.Outbox), isCall(messageId))
 
 	return s, nil
 }
@@ -485,6 +480,13 @@ func (s Session) timeout() time.Duration {
 	}
 
 	return s.Timeout
+}
+
+// isCall returns a test for the CALL with the message ID.
+func isCall(messageId string) func(Outgoing) bool {
+	return func(out Outgoing) bool {
+		return out.Call && out.MessageId == messageId
+	}
 }
 
 // isAnswer returns a test for the answer with the message ID.

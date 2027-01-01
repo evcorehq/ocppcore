@@ -394,10 +394,10 @@ func answerTo21(parseErr error) string {
 }
 
 // refuseFrame21 returns the frame that answers a frame that ocpp21j rejected
-// with parseErr. A CALL gets a CALLERROR. A
-// CALLRESULT gets a CALLRESULTERROR when its message ID can be read: only a
-// CALLERROR may have the message ID "-1" (section 4.2.3). Every other frame
-// gets nothing: "the system is allowed to drop the message" (section 4.2.3).
+// with parseErr. A CALL gets a CALLERROR. A CALLRESULT gets a CALLRESULTERROR
+// when its message ID can be read: only a CALLERROR may have the message ID
+// "-1" (section 4.2.3). Every other frame gets nothing: "the system is allowed
+// to drop the message" (section 4.2.3).
 func refuseFrame21(parseErr error) ([]byte, error) {
 	fault, ok := errors.AsType[*ocpp21j.ValidationError](parseErr)
 
