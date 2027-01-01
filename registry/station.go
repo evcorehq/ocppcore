@@ -423,11 +423,14 @@ func (s Station) connect(
 ) (Station, bool) {
 	switch {
 	case profile == ocppsecurity.ProfileNone:
+		s.ActiveSlot = ""
+
 		return s, true
 	case profile.UsesTLS() != request.TLS:
 		return s, false
 	case !profile.UsesAuthorizationKey():
 		err := s.CertificateSubject.CheckCertificate(request.Certificate)
+		s.ActiveSlot = ""
 
 		return s, err == nil
 	default:

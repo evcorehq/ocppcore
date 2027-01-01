@@ -280,3 +280,37 @@ func TestEngine_Repeat_waitingAnswer(t *testing.T) {
 		t.Errorf("answers = %+v, want one", frames)
 	}
 }
+
+// The CSMS refuses a message with SecurityError for a reason that can pass: it
+// has not accepted the station yet, or the serialNumber is wrong. So the Step
+// does not name the message as taken, and the same message later is handled.
+func TestEngine_Receive_afterSecurityError(t *testing.T) {
+	t.Parallel()
+
+	const event = `[2,"tx-1","TransactionEvent",{"eventType":"Started",` +
+		`"timestamp":"2026-12-30T10:00:00Z","triggerReason":"CablePluggedIn",` +
+		`"seqNo":0,"transactionInfo":{"transactionId":"T1"}}]`
+
+	for _, version := range []string{engine.OCPP201, engine.OCPP21} {
+		rig := newRig(t, version)
+		deciding := rig.engine
+		rig.stopDeciding()
+		rig.receive(t, boot2)
+
+		step := rig.receive(t, event)
+		if step.Answer.ErrorCode != "SecurityError" || step.Taken != nil {
+			t.Errorf("%s: answer %s, taken %v", version, step.Answer.Frame,
+				step.Taken)
+		}
+
+		written, frames := rig.session.Flush(time.Now())
+		rig.session = written.Written(frames)
+		rig.engine = deciding
+		rig.receive(t, boot2)
+
+		answer := rig.receive(t, event).Answer
+		if answer.Kind != engine.KindCallResult {
+			t.Errorf(answerIs, answer.Frame)
+		}
+	}
+}

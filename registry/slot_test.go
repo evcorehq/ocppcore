@@ -380,3 +380,40 @@ func TestStation_SetKeyEndsNetworkKeys(t *testing.T) {
 		t.Errorf("station = %+v, want only its own password", station)
 	}
 }
+
+// A connection that shows no password tells nothing about the slot in use. So
+// a new password of the station must not end the one of a slot that the station
+// used before: the station clears only the one of its active network profile
+// (OCPP 2.1, B09.FR.27), and can go back to the other one (B09.FR.18).
+func TestStation_Admit_withoutPassword(t *testing.T) {
+	t.Parallel()
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+
+	for profile, request := range map[ocppsecurity.Profile]Request{
+		ocppsecurity.ProfileNone: plain(one.header),
+		ocppsecurity.ProfileTLSClientCertificate: withCertificate(
+			t, subject().SerialNumber,
+		),
+	} {
+		// The station used slot 2, and then connects through slot 1.
+		station := admit(t, twoSlots(t, own, one, two).
+			SetCertificateSubject(subject()).
+			SetProfile(profile), request)
+
+		if station.ActiveSlot != "" {
+			t.Errorf("profile %d: active slot %q, want none", profile,
+				station.ActiveSlot)
+		}
+
+		station = station.ProposeKey("change-3", "", own.hash).
+			Accept("change-3").
+			SetProfile(ocppsecurity.ProfileBasic)
+
+		_, err := station.Admit(plain(two.header))
+		if err != nil {
+			t.Errorf("profile %d: the password of slot 2: %v", profile, err)
+		}
+	}
+}

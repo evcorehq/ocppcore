@@ -8,6 +8,28 @@ with the section names of Conventional Changelog. The project follows
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- `engine.Engine.Receive` ignores an answer to a CALL that is still in the
+  outbox. Before, such an answer could end the old password, or open a trigger.
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+- A late answer that breaks the schema, such as `{"status":"Accepted"}` for a
+  SetVariables, no longer ends a change of the password (A01.FR.03). Before, a
+  station that did not store the new password was locked out.
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+- `engine.Step.Taken` does not name a CALL of OCPP 2.0.1 or 2.1 that got
+  SecurityError. So the CSMS handles the same message again once it accepted the
+  station (E13.FR.02), and a repeated wrong serialNumber gives its fault again
+  (B01.FR.12).
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+- `engine.Engine.Send` takes back the password that it opened when it fails
+  halfway.
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+- `registry.Station.ActiveSlot` is empty after a connection without a password.
+  Before, a later change of the password could end the one of another network
+  profile (B09.FR.27).
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+
 ## [v0.7.1] - 2027-01-01
 
 ### Bug Fixes
