@@ -25,6 +25,9 @@ with the section names of Conventional Changelog. The project follows
 - `engine.Engine.Send` takes back the password that it opened when it fails
   halfway.
   ([#44](https://github.com/evcorehq/ocppcore/pull/44))
+- The fault for a CALLRESULTERROR no longer has its errorDescription. The
+  station writes that text, and it can quote a secret value.
+  ([#44](https://github.com/evcorehq/ocppcore/pull/44))
 - `registry.Station.ActiveSlot` is empty after a connection without a password.
   Before, a later change of the password could end the one of another network
   profile (B09.FR.27).

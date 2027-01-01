@@ -224,7 +224,8 @@ func (e *Engine) Read(subprotocol string, frame []byte) (Message, error) {
 //     An answer to a CALL that is still in the outbox changes nothing.
 //   - A SEND of OCPP 2.1 goes to its handler, and gets no answer.
 //   - A CALLRESULTERROR of OCPP 2.1 gives a Step with the Fault
-//     [ErrResultRefused].
+//     [ErrResultRefused]. The Fault leaves out the errorDescription, because
+//     it can quote a secret value.
 //
 // Call [ocppcore.Session.Expire] first, so that an answer that came too late
 // ends no CALL. For a CALL or SEND that [ocppcore.SessionStore.Seen] knows,
@@ -258,8 +259,8 @@ func (e *Engine) Receive(
 		return receiveAnswer(ctx, served, session, message)
 	case KindCallResultError:
 		return unchanged(session, fmt.Errorf(
-			"%w: message ID %q: %s %q", ErrResultRefused,
-			message.ID, message.ErrorCode, message.ErrorDescription,
+			"%w: message ID %q: %s", ErrResultRefused,
+			message.ID, message.ErrorCode,
 		)), nil
 	case noKind:
 		fallthrough

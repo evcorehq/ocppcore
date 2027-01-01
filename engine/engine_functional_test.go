@@ -1073,8 +1073,12 @@ func TestEngine_resultError21(t *testing.T) {
 		t.Errorf("Refusal = %s, Answered = %+v", step.Refusal, step.Answered)
 	}
 
-	refused := rig.receive(t, `[5,"1","GenericError","no",{}]`)
+	refused := rig.receive(t, `[5,"1","GenericError","`+oldPassword+`",{}]`)
 	wantError(t, refused.Fault, engine.ErrResultRefused)
+
+	if strings.Contains(refused.Fault.Error(), oldPassword) {
+		t.Errorf("the fault quotes the station: %v", refused.Fault)
+	}
 
 	ok(t, rig.send(t, clearCache))
 
