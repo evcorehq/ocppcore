@@ -76,8 +76,7 @@ func TestEngine_acceptedSlotPasswordsEndOlder(t *testing.T) {
 
 		err := rig.send(t, fmt.Sprintf(setSlot, change, numbered(attempt)))
 		if err != nil {
-			t.Fatalf("password %d, after %d accepted ones: %v",
-				attempt+1, attempt, err)
+			t.Fatalf("after %d accepted passwords: %v", attempt, err)
 		}
 
 		rig.receive(t, fmt.Sprintf(slotSet, change))
