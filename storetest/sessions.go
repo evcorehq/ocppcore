@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -248,11 +249,15 @@ func checkMessageOnce(t *testing.T, store ocppcore.SessionStore) {
 
 	_, err = store.Save(t.Context(), changed, fresh, key)
 	expectError(t, save, err, ocppcore.ErrDuplicateMessageId)
+
+	_, err = store.Save(t.Context(), changed, key)
+	expectError(t, save, err, ocppcore.ErrDuplicateMessageId)
 	expectSession(t, store, first)
 	expectSeen(t, store, fresh, false)
 }
 
-// A CALL that two processes handle at once is applied once.
+// A CALL that two processes handle at once is applied once. The store may tell
+// the others that the message ID is used, or that the session changed.
 func checkConcurrentMessage(t *testing.T, store ocppcore.SessionStore) {
 	t.Helper()
 
@@ -268,6 +273,8 @@ func checkConcurrentMessage(t *testing.T, store ocppcore.SessionStore) {
 	}) {
 		if err == nil {
 			wins++
+		} else if !errors.Is(err, ocppcore.ErrConflict) {
+			expectError(t, save, err, ocppcore.ErrDuplicateMessageId)
 		}
 	}
 
@@ -275,8 +282,8 @@ func checkConcurrentMessage(t *testing.T, store ocppcore.SessionStore) {
 	expectSeen(t, store, messageKey(connectionOne), true)
 }
 
-// The message ID rule holds per sender and per connection (OCPP-J section
-// 4.1.4).
+// A store remembers a message ID per sender and per connection. See
+// [ocppcore.MessageKey].
 func checkMessageScope(t *testing.T, store ocppcore.SessionStore) {
 	t.Helper()
 

@@ -39,20 +39,23 @@ const (
 // The parts of a CALLERROR or CALLRESULTERROR that the CSMS sends (OCPP-J
 // section 4.2.3).
 const (
-	noDescription = ""
-	noDetails     = "{}"
-	// currentTime is the field of a response with the time of the CSMS.
-	currentTime       = "currentTime"
+	noDescription     = ""
+	noDetails         = "{}"
 	wrongSerialNumber = "The serialNumber is not the one of the certificate"
 	// unreadableID is the message ID of the CALLERROR for a CALL whose
 	// message ID cannot be read.
 	unreadableID = "-1"
-	// payloadField is the Field of an error about the Payload of a frame.
-	payloadField = "Payload"
 	// internalError is the errorCode for a fault of the CSMS.
 	internalError = "InternalError"
 	// securityError is the errorCode for a station that is not accepted.
 	securityError = "SecurityError"
+)
+
+const (
+	// currentTime is the field of a response with the time of the CSMS.
+	currentTime = "currentTime"
+	// payloadField is the Field of an error about the Payload of a frame.
+	payloadField = "Payload"
 	// bootNotification is the Action that sets the registration status.
 	bootNotification = "BootNotification"
 	// unknownAction is the Action of a CALL that the session does not know any

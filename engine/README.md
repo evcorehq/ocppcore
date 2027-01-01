@@ -24,6 +24,7 @@ frame --> Read --> Receive --> Step --> Flush --> Save --> write --> Written
 | `Receive` | Handles a message of the station and returns a `Step`: the new session, the answer and the CALL that it ended |
 | `Repeat` | Handles a message that arrived before: a station of OCPP 2.0.1 or 2.1 gets its answer again |
 | `Send` | Checks a CALL of the CSMS against the spec and queues it |
+| `Discard` | Takes back what `Send` opened, for a CALL that never went out |
 | `Allows` | Tells whether a version allows an identity |
 | `Subprotocols` | Lists the versions that the `Engine` serves |
 

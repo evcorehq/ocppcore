@@ -171,8 +171,9 @@ func (s Station) Equal(other Station) bool {
 //
 // A station with an open change may use the old value or the new one. When it
 // uses the new one, the returned station no longer has the old one: a station
-// that connected with a higher profile can never go back (A05.FR.09). A later
-// change stays open, because its CALL can still reach the station.
+// that connected with a higher profile can never go back (OCPP 1.6 A05.FR.09;
+// OCPP 2.0.1 and 2.1 A05.FR.07). A later change stays open, because its CALL
+// can still reach the station.
 //
 // A password of a network profile is right next to the one of the station and
 // those of the other network profiles, because the station can go from one
@@ -269,8 +270,8 @@ func (s Station) ProposeKey(
 // takes its place.
 //
 // It opens no change to the profile that the station has, or to a lower one: a
-// station never goes back to a lower profile (A05.FR.09), so the registry must
-// not let it connect with one.
+// station never goes back to a lower profile (OCPP 1.6 A05.FR.09; OCPP 2.0.1
+// and 2.1 A05.FR.07), so the registry must not let it connect with one.
 func (s Station) ProposeProfile(
 	messageID, slot string,
 	profile ocppsecurity.Profile,
@@ -296,8 +297,8 @@ func (s Station) ProposeProfile(
 // station has stored the profile without it (OCPP 2.1, B09.FR.01).
 //
 // The other changes stay open until the station connects with the new value.
-// The station goes back to the old profile when it cannot use the new one
-// (A05.FR.08), and it uses the password of a network profile only with that
+// The station goes back to the old profile when it cannot use the new one (OCPP
+// 1.6 A05.FR.08), and it uses the password of a network profile only with that
 // profile (OCPP 2.1, B09.FR.18). Accept changes nothing when the CALL carried
 // neither.
 func (s Station) Accept(messageID string) Station {
@@ -399,9 +400,9 @@ func (s Station) hasSlotKey(slot string) bool {
 
 // applyProfile makes the security profile of the change at index the only one.
 // Every change to a profile that is not higher is over: the station can never
-// go back (A05.FR.09). A change to a higher profile stays open, because the
-// station can still go to the network profile that holds it (OCPP 2.0.1 and
-// 2.1, B10.FR.03).
+// go back (OCPP 1.6 A05.FR.09; OCPP 2.0.1 and 2.1 A05.FR.07). A change to a
+// higher profile stays open, because the station can still go to the network
+// profile that holds it (OCPP 2.0.1 and 2.1, B10.FR.03).
 func (s Station) applyProfile(index int) Station {
 	applied := s.ProfileChanges[index]
 	notHigher := func(change ProfileChange) bool {

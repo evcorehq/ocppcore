@@ -23,6 +23,7 @@ func Stations(t *testing.T, open func(t *testing.T) registry.Store) {
 
 	runAll(t, open, []check[registry.Store]{
 		{name: "Create", run: checkCreate},
+		{name: "ConcurrentCreate", run: checkConcurrentCreate},
 		{name: "Update", run: checkUpdate},
 		{name: "ConcurrentUpdate", run: checkConcurrentUpdate},
 		{name: "Delete", run: checkDeleteStation},
@@ -59,6 +60,15 @@ func checkCreate(t *testing.T, store registry.Store) {
 	expectError(t, create,
 		store.Create(t.Context(), registry.New(stationLower)),
 		registry.ErrStationExists)
+}
+
+// Two processes cannot both create a station.
+func checkConcurrentCreate(t *testing.T, store registry.Store) {
+	t.Helper()
+
+	expectOneWinner(t, race(func(int) error {
+		return store.Create(t.Context(), registry.New(station))
+	}), registry.ErrStationExists)
 }
 
 // Every field survives, with the open changes.

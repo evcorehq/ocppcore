@@ -12,7 +12,6 @@ import (
 	"github.com/evcorehq/ocpp16j"
 	boot16 "github.com/evcorehq/ocpp16messages/bootnotification"
 	"github.com/evcorehq/ocpp16messages/starttransaction"
-	"github.com/evcorehq/ocpp16messages/stoptransaction"
 	types16 "github.com/evcorehq/ocpp16types"
 	decider201 "github.com/evcorehq/ocpp201/decider"
 	"github.com/evcorehq/ocpp201j"
@@ -46,17 +45,6 @@ func (Decider16) BootNotification(
 func (Decider16) StartTransaction(
 	context.Context, chargepoint.Identity, starttransaction.Req,
 ) (types16.IdTagInfo, error) {
-	return acceptedTag()
-}
-
-// StopTransaction accepts the idTag.
-func (Decider16) StopTransaction(
-	context.Context, chargepoint.Identity, stoptransaction.Req,
-) (types16.IdTagInfo, error) {
-	return acceptedTag()
-}
-
-func acceptedTag() (types16.IdTagInfo, error) {
 	return types16.NewIdTagInfo(types16.IdTagInfoFields{
 		Status:      types16.AuthorizationStatusAccepted,
 		ExpiryDate:  nil,

@@ -303,8 +303,7 @@ func TestFlushEmpty(t *testing.T) {
 	}
 }
 
-// Resolve ignores the deadline: dropping a late CALL is Expire's job.
-func TestResolveLateAnswer(t *testing.T) {
+func TestResolve(t *testing.T) {
 	t.Parallel()
 
 	session := inFlight(t, newSession(), messageIdA, start())

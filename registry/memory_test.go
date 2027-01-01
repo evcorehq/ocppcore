@@ -37,6 +37,7 @@ func TestMemory_SharesNoList(t *testing.T) {
 	spoil := func(station registry.Station) {
 		station.KeyChanges[first].MessageID = changed
 		station.ProfileChanges[first].MessageID = changed
+		station.NetworkKeys[first].Slot = changed
 	}
 	noError := func(err error) {
 		t.Helper()
@@ -52,6 +53,8 @@ func TestMemory_SharesNoList(t *testing.T) {
 	given := registry.New(memoryStation).
 		ProposeKey(kept, "", hash).
 		ProposeProfile(kept, "", ocppsecurity.ProfileBasic)
+	given.NetworkKeys = []registry.NetworkKey{{Slot: kept, Key: hash}}
+
 	noError(store.Create(t.Context(), given))
 	spoil(given)
 
@@ -78,8 +81,9 @@ func TestMemory_SharesNoList(t *testing.T) {
 	noError(err)
 
 	if got.KeyChanges[first].MessageID != kept ||
-		got.ProfileChanges[first].MessageID != kept {
-		t.Errorf("station = %+v, want the changes %q", got, kept)
+		got.ProfileChanges[first].MessageID != kept ||
+		got.NetworkKeys[first].Slot != kept {
+		t.Errorf("station = %+v, want %q", got, kept)
 	}
 }
 
