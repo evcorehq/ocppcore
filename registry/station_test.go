@@ -509,6 +509,36 @@ func TestStation_SetByHand(t *testing.T) {
 	}
 }
 
+// The station stored the first new password, and its answer got lost. It can
+// use that password (A01.FR.03), so later changes must not push it out.
+func TestStation_ChangeLimitKeepsPasswords(t *testing.T) {
+	t.Parallel()
+
+	stored, other := newPassword(t, newText), newPassword(t, otherText)
+	station := onProfile(ocppsecurity.ProfileBasic, newPassword(t, oldText)).
+		ProposeKey(firstChange, "", stored.hash)
+
+	for change := range maxChanges {
+		station = station.ProposeKey(strconv.Itoa(change), "", other.hash)
+	}
+
+	if station.CanProposeKey(secondChange, "") {
+		t.Errorf("CanProposeKey = true with %+v", station.KeyChanges)
+	}
+
+	// The same CALL again is no new change, and another slot has its own limit.
+	if !station.CanProposeKey(firstChange, "") ||
+		!station.CanProposeKey(secondChange, firstSlot) {
+		t.Errorf("CanProposeKey = false with %+v", station.KeyChanges)
+	}
+
+	// The station uses the password, so its change no longer counts.
+	station = admit(t, station, plain(stored.header))
+	if !station.CanProposeKey(secondChange, "") {
+		t.Errorf("open changes = %+v", station.KeyChanges)
+	}
+}
+
 // Changes that never get an answer do not pile up.
 func TestStation_ChangeLimit(t *testing.T) {
 	t.Parallel()
@@ -528,10 +558,10 @@ func TestStation_ChangeLimit(t *testing.T) {
 			len(station.ProfileChanges), maxChanges)
 	}
 
-	// The oldest changes went.
+	// The oldest profiles went, and the oldest passwords stayed.
 	want := strconv.Itoa(maxChanges)
-	if station.KeyChanges[first].MessageID != want ||
+	if station.KeyChanges[first].MessageID != strconv.Itoa(first) ||
 		station.ProfileChanges[first].MessageID != want {
-		t.Errorf("station = %+v, want %s as its oldest change", station, want)
+		t.Errorf("station = %+v, want 0 and %s as its oldest", station, want)
 	}
 }

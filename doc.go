@@ -62,9 +62,12 @@
 // the time, so tests and every core instance agree on it.
 //
 // Resolve ignores the deadline, so a late answer still ends its CALL. Every
-// caller calls Expire first, then the method of the message, then Flush, so
-// that a CALL that timed out is dropped the same way in every version
-// engine.
+// caller calls Expire first, then the method of the message, then CancelLate,
+// then Flush, so that a CALL that timed out is dropped the same way in every
+// version engine.
+//
+// [Session.CancelLate] drops the queued CALLs whose [Outgoing.Deadline] has
+// passed. Flush does not look at that deadline.
 //
 // The package returns errors and leaves the decision to the caller. It
 // never panics, logs or exits.
