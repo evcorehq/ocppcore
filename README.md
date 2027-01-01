@@ -80,11 +80,14 @@ csms := engine.New(engine.Config{
 
 message, err := csms.Read(session.Subprotocol, frame)
 // ...
+session, expired := session.Expire(time.Now())
 step, err := csms.Receive(ctx, session, message, time.Now())
 // ...
-session, frames := step.Session.Flush(time.Now())
+session, late := step.Session.CancelLate(time.Now())
+session, frames := session.Flush(time.Now())
 session, err = sessions.Save(ctx, session, step.Taken...)
-// write the frames to the station, then:
+// tell the callers of the expired and the late CALLs, write the frames to the
+// station, then:
 session, err = sessions.Save(ctx, session.Written(frames))
 ```
 

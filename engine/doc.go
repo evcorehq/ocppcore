@@ -29,8 +29,9 @@
 //     names the CALLs of the CSMS that no longer go out. The caller
 //     calls [Engine.Repeat] in its place for a CALL or SEND that
 //     [ocppcore.SessionStore.Seen] knows, because it was delivered before.
-//  4. It takes the frames that may go out with [ocppcore.Session.Flush], and
-//     saves the session with Step.Taken.
+//  4. It takes back the CALLs that did not go out in time with
+//     [ocppcore.Session.CancelLate], and the frames that may go out with
+//     [ocppcore.Session.Flush]. It saves the session with Step.Taken.
 //  5. It writes the frames to the wire, and saves the session that
 //     [ocppcore.Session.Written] returns.
 //

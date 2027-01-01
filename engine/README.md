@@ -13,9 +13,10 @@ only for the `currentTime` that it sends to a station.
 ## How a message goes through
 
 ```text
-frame --> Read --> Receive --> Step --> Flush --> Save --> write --> Written
-           |                                                  |
-           +-- *MalformedError: write its Reply               +-- Save again
+frame --> Read --> Expire --> Receive --> CancelLate --> Flush --> Save
+           |                                                        |
+           +-- *MalformedError: write its Reply                     v
+                                         Save again <-- Written <-- write
 ```
 
 | Method | What it does |
@@ -28,7 +29,7 @@ frame --> Read --> Receive --> Step --> Flush --> Save --> write --> Written
 | `Allows` | Tells whether a version allows an identity |
 | `Subprotocols` | Lists the versions that the `Engine` serves |
 
-`Flush` and `Written` are methods of
+`Expire`, `CancelLate`, `Flush` and `Written` are methods of
 [`ocppcore.Session`](https://pkg.go.dev/github.com/evcorehq/ocppcore#Session), and
 `Save` is one of `ocppcore.SessionStore`. The package documentation lists the
 steps in full.
