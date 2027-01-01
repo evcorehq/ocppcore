@@ -62,9 +62,10 @@ type Session struct {
 	Revision int64
 }
 
-// maxSent bounds [Session.Sent]. A station has one CALL in flight, and may send
-// it again when its answer is late, so it needs no older answer.
-const maxSent = 4
+// maxSent bounds [Session.Sent]. A station can send a CALL again after others
+// that came later, for example from the queue of its transaction messages. Each
+// answer is stored with the Session, so the number stays small.
+const maxSent = 16
 
 // oldest is the index of the oldest answer in [Session.Sent].
 const oldest = 0
@@ -85,6 +86,10 @@ type Outgoing struct {
 	// one process of several. The package never reads it: it keeps it with the
 	// CALL, up to the [PendingCall] that ends. It may be empty.
 	Caller string
+	// Deadline is when the caller of a CALL stops waiting. A CALL that still
+	// waits in the outbox then must not go out: see [Session.CancelLate]. The
+	// zero time means no deadline. An answer has none.
+	Deadline time.Time
 }
 
 // Receive records the CALL with the given message ID and Action that the
@@ -154,6 +159,7 @@ func (s Session) Answer(
 		Action:    "",
 		Frame:     frame,
 		Caller:    "",
+		Deadline:  time.Time{},
 	})
 
 	return s, call, nil
@@ -209,6 +215,45 @@ func (s Session) Cancel(messageId string) (Session, error) {
 	return s, nil
 }
 
+// CancelLate takes the queued CALLs out of the outbox whose [Outgoing.Deadline]
+// has passed at now, so the station never acts on a command that nobody waits
+// for. It returns the new Session and the CALLs, in order. They never went on
+// the wire, so their SentAt and Deadline are zero.
+//
+// Call it before [Session.Flush]. Tell the callers only after the new Session
+// is saved: before that, another process can still send the CALLs.
+func (s Session) CancelLate(now time.Time) (Session, []PendingCall) {
+	var (
+		late []PendingCall
+		kept []Outgoing
+	)
+
+	for _, out := range s.Outbox {
+		if out.Call && !out.Deadline.IsZero() && now.After(out.Deadline) {
+			late = append(late, out.unsent())
+		} else {
+			kept = append(kept, out)
+		}
+	}
+
+	if late != nil {
+		s.Outbox = kept
+	}
+
+	return s, late
+}
+
+// unsent returns the PendingCall of a CALL that never went on the wire.
+func (o Outgoing) unsent() PendingCall {
+	return PendingCall{
+		MessageId: o.MessageId,
+		Action:    o.Action,
+		Caller:    o.Caller,
+		SentAt:    time.Time{},
+		Deadline:  time.Time{},
+	}
+}
+
 // Flush returns the frames that may go on the wire at now, in the order
 // they were added, and the new Session. The caller saves that Session,
 // writes the frames in that order, passes them to [Session.Written] and
@@ -230,7 +275,8 @@ func (s Session) Cancel(messageId string) (Session, error) {
 // the CALL, the CALL times out.
 //
 // Flush does not drop a CALL that timed out: call [Session.Expire] first,
-// so that the next CALL can go.
+// so that the next CALL can go. It does not look at the deadline of a queued
+// CALL either: call [Session.CancelLate] first.
 func (s Session) Flush(now time.Time) (Session, []Outgoing) {
 	var (
 		ready []Outgoing
@@ -398,13 +444,7 @@ func (s Session) Unanswered() []PendingCall {
 
 	for _, out := range s.Outbox {
 		if out.Call {
-			calls = append(calls, PendingCall{
-				MessageId: out.MessageId,
-				Action:    out.Action,
-				Caller:    out.Caller,
-				SentAt:    time.Time{},
-				Deadline:  time.Time{},
-			})
+			calls = append(calls, out.unsent())
 		}
 	}
 

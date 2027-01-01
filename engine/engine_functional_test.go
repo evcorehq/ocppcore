@@ -5,9 +5,11 @@ package engine_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +363,7 @@ func TestEngine_Receive_call(t *testing.T) {
 		wantFrames := []ocppcore.Outgoing{{
 			Call: false, MessageId: messageID, Action: "",
 			Frame: string(step.Answer.Frame), Caller: "",
+			Deadline: time.Time{},
 		}}
 		if !slices.Equal(ready, wantFrames) {
 			t.Errorf("Flush = %+v, want the answer", ready)
@@ -836,11 +839,84 @@ func (r *rig) connect(t *testing.T, authorization string, want error) {
 	}
 }
 
-// Who waits for an answer is known when the answer comes.
+// The station can have stored any of the passwords that it did not answer
+// (A01.FR.03). So the CSMS sends no more of them, and ends none.
+func TestEngine_Send_tooManyPasswords(t *testing.T) {
+	t.Parallel()
+
+	const limit = 4
+
+	forEach(t, func(t *testing.T, version protocol, rig rig) {
+		t.Helper()
+
+		rig.receive(t, version.boot)
+
+		for attempt := range limit {
+			ok(t, rig.sendPassword(t, version, attempt))
+		}
+
+		before := rig.session.Outbox
+		wantError(t, rig.sendPassword(t, version, limit),
+			engine.ErrTooManyPasswords)
+
+		if !slices.Equal(rig.session.Outbox, before) {
+			t.Errorf("Outbox = %+v, want %+v", rig.session.Outbox, before)
+		}
+
+		if got := rig.countAdmitted(t, limit+oneChange); got != limit {
+			t.Errorf("the station can use %d passwords, want %d", got, limit)
+		}
+	})
+}
+
+// countAdmitted returns how many of the first numbered passwords the station
+// can connect with.
+func (r *rig) countAdmitted(t *testing.T, attempts int) int {
+	t.Helper()
+
+	var admitted int
+
+	for attempt := range attempts {
+		if r.admits(t, numbered(attempt)) {
+			admitted++
+		}
+	}
+
+	return admitted
+}
+
+// numbered returns a password for each attempt.
+func numbered(attempt int) string {
+	return fmt.Sprintf("password-%07d", attempt)
+}
+
+// sendPassword sends the numbered password in a CALL of its own.
+func (r *rig) sendPassword(
+	t *testing.T,
+	version protocol,
+	attempt int,
+) error {
+	t.Helper()
+
+	password := numbered(attempt)
+	if version.name == engine.OCPP16 {
+		password = hex.EncodeToString([]byte(password))
+	}
+
+	return r.send(t, strings.ReplaceAll(
+		fmt.Sprintf(version.setKey, password),
+		"19223201", "change-"+strconv.Itoa(attempt),
+	))
+}
+
+// Who waits for an answer is known when the answer comes, and until when the
+// caller waits stays with the CALL.
 func TestEngine_Send_keepsCaller(t *testing.T) {
 	t.Parallel()
 
 	const caller = "instance-1"
+
+	deadline := time.Now().Add(time.Minute)
 
 	forEach(t, func(t *testing.T, version protocol, rig rig) {
 		t.Helper()
@@ -848,10 +924,15 @@ func TestEngine_Send_keepsCaller(t *testing.T) {
 		call, err := rig.engine.Read(version.name, []byte(clearCache))
 		ok(t, err)
 
-		call.Caller = caller
+		call.Caller, call.Deadline = caller, deadline
 
 		sent, err := rig.engine.Send(t.Context(), rig.session, call)
 		ok(t, err)
+
+		_, late := sent.CancelLate(deadline.Add(time.Second))
+		if len(late) != len(sent.Outbox) {
+			t.Errorf("CancelLate = %+v, want the CALL", late)
+		}
 
 		sent, _ = sent.Flush(time.Now())
 
@@ -1001,7 +1082,7 @@ func TestEngine_otherVersion(t *testing.T) {
 
 		inFlight, err := rig.session.Enqueue(ocppcore.Outgoing{
 			Call: true, MessageId: messageID, Action: "Reset", Frame: "",
-			Caller: "",
+			Caller: "", Deadline: time.Time{},
 		})
 		ok(t, err)
 

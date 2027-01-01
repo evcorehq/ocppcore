@@ -87,6 +87,32 @@ func TestStation_AcceptNetworkKey(t *testing.T) {
 	}
 }
 
+// A station that accepts a new password for a network profile no longer has the
+// one that it stored there before. So changes that it accepts do not use up the
+// limit, also when it never connects with that network profile.
+func TestStation_AcceptReplacesNetworkKey(t *testing.T) {
+	t.Parallel()
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	station := onProfile(ocppsecurity.ProfileBasic, own).
+		ProposeKey(firstChange, secondSlot, one.hash).
+		ProposeKey(secondChange, "", one.hash)
+
+	for change := range maxChanges + oneChange {
+		id := strconv.Itoa(change)
+		if !station.CanProposeKey(id, firstSlot) {
+			t.Fatalf("change %s: open changes = %+v", id, station.KeyChanges)
+		}
+
+		station = station.ProposeKey(id, firstSlot, one.hash).Accept(id)
+	}
+
+	const open = 3
+	if len(station.KeyChanges) != open {
+		t.Errorf("open changes = %+v, want %d", station.KeyChanges, open)
+	}
+}
+
 // A new password of the station clears the one of the network profile that it
 // uses (B09.FR.27), and no other.
 func TestStation_AcceptClearsActiveNetworkKey(t *testing.T) {

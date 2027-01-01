@@ -33,18 +33,29 @@ type changes struct {
 }
 
 // proposeKey opens a change of the password of slot, or of the station when
-// slot is empty.
+// slot is empty. It fails with ErrTooManyPasswords when the station has too
+// many open changes.
 func (c changes) proposeKey(
 	ctx context.Context,
 	identity, messageID, slot string,
 	hash ocppsecurity.KeyHash,
 ) error {
-	//nolint:wrapcheck // the store names its faults.
-	return c.stations.Update(ctx, identity,
+	var refused error
+
+	err := c.stations.Update(ctx, identity,
 		func(station registry.Station) registry.Station {
+			refused = nil
+			if !station.CanProposeKey(messageID, slot) {
+				refused = ErrTooManyPasswords
+
+				return station
+			}
+
 			return station.ProposeKey(messageID, slot, hash)
 		},
 	)
+
+	return errors.Join(refused, err)
 }
 
 // proposeProfile opens a change to a higher security profile. The profile that

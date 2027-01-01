@@ -65,17 +65,17 @@ func fullSession(start time.Time) ocppcore.Session {
 			{
 				Call: false, MessageId: messageID, Action: "",
 				Frame:  `[3,"19223201",{"note":"<é>\u0000"}]`,
-				Caller: "",
+				Caller: "", Deadline: time.Time{},
 			},
 			{
 				Call: true, MessageId: "csms-2", Action: "ClearCache",
 				Frame:  `[2,"csms-2","ClearCache",{}]`,
-				Caller: "instance-1/3",
+				Caller: "instance-1/3", Deadline: start.Add(time.Minute),
 			},
 		},
 		Sent: []ocppcore.Outgoing{{
 			Call: false, MessageId: "station-1", Action: "",
-			Frame: `[3,"station-1",{}]`, Caller: "",
+			Frame: `[3,"station-1",{}]`, Caller: "", Deadline: time.Time{},
 		}},
 		Revision: unsaved,
 	}

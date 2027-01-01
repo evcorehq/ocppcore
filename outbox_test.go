@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/evcorehq/ocppcore"
 )
@@ -148,8 +149,10 @@ func TestRepeatForgetsOldAnswers(t *testing.T) {
 	t.Parallel()
 
 	const (
-		answers = 6
-		kept    = 4
+		answers   = 18
+		kept      = 16
+		forgotten = "1"
+		oldest    = "2"
 	)
 
 	session := newSession()
@@ -161,15 +164,15 @@ func TestRepeatForgetsOldAnswers(t *testing.T) {
 		session = next.Written(sent)
 	}
 
-	want := []string{"2", "3", "4", "5"}
-	if got := idsOf(session.Sent); len(got) != kept ||
-		!slices.Equal(got, want) {
-		t.Errorf("Sent = %v, want %v", got, want)
+	if got := idsOf(session.Sent); len(got) != kept || got[none] != oldest {
+		t.Errorf("Sent = %v, want %d answers from %s on", got, kept, oldest)
 	}
 
-	_, sent := session.Repeat("1").Flush(start())
-	if len(sent) != none {
-		t.Errorf("Flush sent %v, want none", idsOf(sent))
+	for messageId, want := range map[string]int{forgotten: none, oldest: one} {
+		_, sent := session.Repeat(messageId).Flush(start())
+		if got := len(sent); got != want {
+			t.Errorf("Repeat(%s) sent %d, want %d", messageId, got, want)
+		}
 	}
 }
 
@@ -227,5 +230,69 @@ func TestCancelErrors(t *testing.T) {
 		if !reflect.DeepEqual(got, session) {
 			t.Errorf("Cancel(%q) = %+v, want %+v", messageId, got, session)
 		}
+	}
+}
+
+// enqueueUntil returns a new session with a CALL in the outbox of which the
+// caller waits until deadline.
+func enqueueUntil(
+	t *testing.T,
+	session ocppcore.Session,
+	messageId string,
+	deadline time.Time,
+) ocppcore.Session {
+	t.Helper()
+
+	call := resetCall(messageId)
+	call.Deadline = deadline
+
+	next, err := session.Enqueue(call)
+	wantNoError(t, err)
+
+	return next
+}
+
+// A CALL of which the caller has gone never goes on the wire. The others keep
+// their turn: every answer, a CALL in time, and a CALL without a deadline.
+func TestCancelLate(t *testing.T) {
+	t.Parallel()
+
+	late := start().Add(time.Second)
+	session := answer(t, receive(t, newSession(), messageIdA, start()),
+		messageIdA)
+	session = enqueueUntil(t, session, messageIdA, start())
+	session = enqueueUntil(t, session, messageIdB, late)
+	session = enqueueUntil(t, session, messageIdC, time.Time{})
+	before := slices.Clone(session.Outbox)
+
+	got, calls := session.CancelLate(late)
+
+	wantCalls := []ocppcore.PendingCall{{
+		MessageId: messageIdA, Action: actionReset, Caller: caller,
+		SentAt: time.Time{}, Deadline: time.Time{},
+	}}
+	if !slices.Equal(calls, wantCalls) {
+		t.Errorf("CancelLate = %+v, want %+v", calls, wantCalls)
+	}
+
+	want := slices.Delete(slices.Clone(before), one, two)
+	if !slices.Equal(got.Outbox, want) {
+		t.Errorf("Outbox = %+v, want %+v", got.Outbox, want)
+	}
+
+	if !slices.Equal(session.Outbox, before) {
+		t.Errorf("CancelLate changed its receiver: %+v", session.Outbox)
+	}
+}
+
+// A CALL is not late at its deadline.
+func TestCancelLateInTime(t *testing.T) {
+	t.Parallel()
+
+	session := enqueueUntil(t, newSession(), messageIdA, start())
+
+	got, calls := session.CancelLate(start())
+	if calls != nil || !reflect.DeepEqual(got, session) {
+		t.Errorf("CancelLate = %+v, %+v, want no change", got, calls)
 	}
 }

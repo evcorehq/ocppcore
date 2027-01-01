@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/evcorehq/ocppcore"
 )
@@ -55,6 +56,10 @@ type Message struct {
 	// of the Engine sets it before [Engine.Send], and gets it back in
 	// [Step.Answered]. The Engine never reads it. It may be empty.
 	Caller string
+	// Deadline is when that caller stops waiting. The user of the Engine sets
+	// it before [Engine.Send], which keeps it with the queued CALL for
+	// [ocppcore.Session.CancelLate]. The zero time means no deadline.
+	Deadline time.Time
 	// Kind is the kind of the message.
 	Kind Kind
 	// Known reports whether the OCPP version defines Action.
@@ -132,6 +137,14 @@ var (
 	// BootNotification.req to a Charge Point that the CSMS has accepted (OCPP
 	// 1.6 errata v4.0, item 3.40).
 	ErrAlreadyAccepted = errors.New("engine: the station is accepted")
+	// ErrTooManyPasswords reports a CALL with a new password for a station that
+	// has not answered the last ones. The station can have stored any of them,
+	// so the registry keeps them all and takes no more. They end when the
+	// station connects with one of them, when it accepts or refuses them, and
+	// with [registry.Station.SetKey].
+	ErrTooManyPasswords = errors.New(
+		"engine: too many password changes wait for the answer of the station",
+	)
 	// ErrResultRefused reports a CALLRESULTERROR: the station could not
 	// process a CALLRESULT of the CSMS (OCPP 2.1 Part 4, section 4.2.3). It
 	// gets no answer.

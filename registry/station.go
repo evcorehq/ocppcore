@@ -8,8 +8,10 @@ import (
 	"github.com/evcorehq/ocppsecurity"
 )
 
-// maxChanges bounds the open changes of each kind for one slot. The oldest
-// password goes first: its answer is long overdue. A security profile stays
+// maxChanges bounds the open changes of each kind for one slot.
+//
+// At the limit, the station takes no new password: it can have stored any of
+// the open ones, and would be locked out without it. A security profile stays
 // open after its answer, until the station connects with it. So the oldest
 // change goes whose profile a later one also has: there are 3 profiles above 0.
 const maxChanges = 4
@@ -248,11 +250,14 @@ func (s Station) SetCertificateSubject(
 // of the whole station there from now on (OCPP 2.1, B09.FR.16). The change ends
 // when the station accepts it. ProposeKey opens no such change for a slot
 // without a password.
+//
+// ProposeKey opens no change when [Station.CanProposeKey] returns false.
 func (s Station) ProposeKey(
 	messageID, slot string,
 	key ocppsecurity.KeyHash,
 ) Station {
-	if key == noKey && !s.hasSlotKey(slot) {
+	if key == noKey && !s.hasSlotKey(slot) ||
+		!s.CanProposeKey(messageID, slot) {
 		return s
 	}
 
@@ -261,6 +266,21 @@ func (s Station) ProposeKey(
 	})
 
 	return s
+}
+
+// CanProposeKey reports whether [Station.ProposeKey] can open a change for the
+// slot. It returns false when the slot has 4 open changes of other CALLs. The
+// station can have stored the password of any of them, also when its answer got
+// lost (A01.FR.03), so none of them may go for a new one.
+//
+// The changes end when the station connects with one of them, when it accepts
+// or refuses them, and with [Station.SetKey].
+func (s Station) CanProposeKey(messageID, slot string) bool {
+	others := without(s.KeyChanges, func(open KeyChange) bool {
+		return open.Slot != slot || open.MessageID == messageID
+	})
+
+	return len(others) < maxChanges
 }
 
 // ProposeProfile opens a change of the security profile, sent in the CALL
@@ -279,9 +299,9 @@ func (s Station) ProposeProfile(
 		return s
 	}
 
-	s.ProfileChanges = putChange(s.ProfileChanges, ProfileChange{
+	s.ProfileChanges = withoutOldest(putChange(s.ProfileChanges, ProfileChange{
 		MessageID: messageID, Slot: slot, Profile: profile,
-	})
+	}), slot)
 
 	return s
 }
@@ -298,9 +318,12 @@ func (s Station) ProposeProfile(
 // The other changes stay open until the station connects with the new value.
 // The station goes back to the old profile when it cannot use the new one
 // (A05.FR.08), and it uses the password of a network profile only with that
-// profile (OCPP 2.1, B09.FR.18). Accept changes nothing when the CALL carried
-// neither.
+// profile (OCPP 2.1, B09.FR.18). An older change of the same network profile
+// ends: the station has stored the new one in its place. Accept changes nothing
+// when the CALL carried neither.
 func (s Station) Accept(messageID string) Station {
+	s.KeyChanges = withoutReplaced(s.KeyChanges, messageID)
+
 	index := slices.IndexFunc(s.KeyChanges, func(change KeyChange) bool {
 		return change.MessageID == messageID &&
 			(change.Slot == "" || change.Key == noKey)
@@ -563,14 +586,10 @@ func (s Station) clone() Station {
 	return s
 }
 
-// change is a [KeyChange] or a [ProfileChange], which is C.
-type change[C any] interface {
-	comparable
+// change is a [KeyChange] or a [ProfileChange].
+type change interface {
 	// origin returns where the change comes from.
 	origin() origin
-	// givesWay reports whether the change can go for a later one of its slot
-	// when there are too many.
-	givesWay(later C) bool
 }
 
 // origin names a change: the CALL that carries it, and its slot.
@@ -586,22 +605,10 @@ func (c ProfileChange) origin() origin {
 	return origin{messageID: c.MessageID, slot: c.Slot}
 }
 
-// givesWay is always true: the answer to the oldest password is long overdue.
-func (KeyChange) givesWay(KeyChange) bool {
-	return true
-}
-
-// givesWay is true for the same profile: the station can then still connect
-// with it (OCPP 2.0.1 and 2.1, B10.FR.03).
-func (c ProfileChange) givesWay(later ProfileChange) bool {
-	return c.Profile == later.Profile
-}
-
 // putChange returns a new list with added in the place of the change of the
 // same CALL and slot, so that the order stays the one of the CALLs. Without
-// such a change, added goes at the end, and the oldest one of its slot that
-// gives way goes when the slot has more than maxChanges.
-func putChange[C change[C]](changes []C, added C) []C {
+// such a change, added goes at the end.
+func putChange[C change](changes []C, added C) []C {
 	changes = slices.Clone(changes)
 
 	same := slices.IndexFunc(changes, func(open C) bool {
@@ -613,9 +620,37 @@ func putChange[C change[C]](changes []C, added C) []C {
 		return changes
 	}
 
-	changes = append(changes, added)
-	ofSlot := without(changes, func(open C) bool {
-		return open.origin().slot != added.origin().slot
+	return append(changes, added)
+}
+
+// withoutReplaced returns the changes without those that the CALL messageID
+// replaced: the older ones of a network profile that the CALL also changes.
+func withoutReplaced(changes []KeyChange, messageID string) []KeyChange {
+	var kept []KeyChange
+
+	for index, open := range changes {
+		replaced := open.Slot != "" && open.MessageID != messageID &&
+			slices.ContainsFunc(
+				changes[index+next:], func(later KeyChange) bool {
+					return later.MessageID == messageID &&
+						later.Slot == open.Slot
+				},
+			)
+		if !replaced {
+			kept = append(kept, open)
+		}
+	}
+
+	return kept
+}
+
+// withoutOldest returns the changes without the oldest one of slot whose
+// profile a later one also has, when the slot has more than maxChanges. The
+// station can then still connect with that profile (OCPP 2.0.1 and 2.1,
+// B10.FR.03).
+func withoutOldest(changes []ProfileChange, slot string) []ProfileChange {
+	ofSlot := without(changes, func(open ProfileChange) bool {
+		return open.Slot != slot
 	})
 
 	if len(ofSlot) <= maxChanges {
@@ -623,10 +658,17 @@ func putChange[C change[C]](changes []C, added C) []C {
 	}
 
 	for index, open := range ofSlot {
-		if slices.ContainsFunc(ofSlot[index+next:], open.givesWay) {
-			return without(changes, func(other C) bool { return other == open })
+		if slices.ContainsFunc(ofSlot[index+next:], open.hasProfileOf) {
+			return without(changes, func(other ProfileChange) bool {
+				return other == open
+			})
 		}
 	}
 
 	return changes
+}
+
+// hasProfileOf reports whether both changes have the same profile.
+func (c ProfileChange) hasProfileOf(other ProfileChange) bool {
+	return c.Profile == other.Profile
 }
