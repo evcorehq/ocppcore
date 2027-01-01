@@ -78,14 +78,19 @@ csms := engine.New(engine.Config{
     Store21:  store21,
 })
 
+arrived := time.Now() // when the frame came in, before the parsing
 message, err := csms.Read(session.Subprotocol, frame)
 // ...
-step, err := csms.Receive(ctx, session, message, time.Now())
+session, expired := session.Expire(arrived)
+step, err := csms.Receive(ctx, session, message, arrived)
 // ...
-session, frames := step.Session.Flush(time.Now())
+session, late := step.Session.CancelLate(time.Now())
+session, frames := session.Flush(time.Now())
 session, err = sessions.Save(ctx, session, step.Taken...)
 // write the frames to the station, then:
 session, err = sessions.Save(ctx, session.Written(frames))
+// call csms.Discard for each late and each dropped CALL, which never went out,
+// and tell the callers of the expired, the late and the dropped CALLs
 ```
 
 The [runnable example](engine/example_functional_test.go) is a small CSMS

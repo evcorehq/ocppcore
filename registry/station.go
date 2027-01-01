@@ -271,6 +271,8 @@ func (s Station) ProposeKey(
 	s.KeyChanges = putChange(s.KeyChanges, KeyChange{
 		MessageID: call.MessageID, Action: call.Action,
 		Slot: slot, ActiveSlot: s.ActiveSlot, Key: key,
+	}, func(open KeyChange) bool {
+		return open.MessageID == call.MessageID && open.Slot == slot
 	})
 
 	return s
@@ -311,6 +313,8 @@ func (s Station) ProposeProfile(
 	s.ProfileChanges = withoutOldest(putChange(s.ProfileChanges, ProfileChange{
 		MessageID: call.MessageID, Action: call.Action,
 		Slot: slot, Profile: profile,
+	}, func(open ProfileChange) bool {
+		return open.MessageID == call.MessageID && open.Slot == slot
 	}), slot)
 
 	return s
@@ -632,36 +636,15 @@ func (s Station) clone() Station {
 	return s
 }
 
-// change is a [KeyChange] or a [ProfileChange].
-type change interface {
-	// origin returns where the change comes from.
-	origin() origin
-}
-
-// origin names a change: the CALL that carries it, and its slot.
-type origin struct {
-	messageID, slot string
-}
-
-func (c KeyChange) origin() origin {
-	return origin{messageID: c.MessageID, slot: c.Slot}
-}
-
-func (c ProfileChange) origin() origin {
-	return origin{messageID: c.MessageID, slot: c.Slot}
-}
-
-// putChange returns a new list with added in the place of the change of the
-// same CALL and slot, so that the order stays the one of the CALLs. Without
-// such a change, added goes at the end.
-func putChange[C change](changes []C, added C) []C {
+// putChange returns a new list with added in the place of the change that same
+// finds, so that the order stays the one of the CALLs. Without such a change,
+// added goes at the end.
+func putChange[C any](changes []C, added C, same func(C) bool) []C {
 	changes = slices.Clone(changes)
 
-	same := slices.IndexFunc(changes, func(open C) bool {
-		return open.origin() == added.origin()
-	})
-	if same >= first {
-		changes[same] = added
+	index := slices.IndexFunc(changes, same)
+	if index >= first {
+		changes[index] = added
 
 		return changes
 	}
@@ -683,7 +666,10 @@ func withoutOldest(changes []ProfileChange, slot string) []ProfileChange {
 	}
 
 	for index, open := range ofSlot {
-		if slices.ContainsFunc(ofSlot[index+next:], open.hasProfileOf) {
+		sameProfile := func(later ProfileChange) bool {
+			return later.Profile == open.Profile
+		}
+		if slices.ContainsFunc(ofSlot[index+next:], sameProfile) {
 			return without(changes, func(other ProfileChange) bool {
 				return other == open
 			})
@@ -691,9 +677,4 @@ func withoutOldest(changes []ProfileChange, slot string) []ProfileChange {
 	}
 
 	return changes
-}
-
-// hasProfileOf reports whether both changes have the same profile.
-func (c ProfileChange) hasProfileOf(other ProfileChange) bool {
-	return c.Profile == other.Profile
 }
