@@ -485,7 +485,7 @@ func (c credentials21) Accept(
 	identity ocpp21j.ChargingStationIdentity,
 	messageId string,
 ) error {
-	return c.changes.accept(ctx, identity.Value(), messageId)
+	return c.changes.accept(ctx, identity.Value(), messageId, c.action)
 }
 
 // AcceptBasicAuthPassword implements credentials.Store.

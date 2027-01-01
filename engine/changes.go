@@ -177,17 +177,18 @@ func actionOf(station registry.Station, messageID string) string {
 	return unknownAction
 }
 
-// accept ends a change that the station accepted. A SetVariablesResponse has a
+// accept ends a change that the station accepted. action is the one of the
+// answer: a stored change can have none. A SetVariablesResponse has a
 // result for each password, so this is the one of the whole station only. Its
 // change can be gone: the station can connect with the password before its
 // answer comes.
 func (c changes) accept(
 	ctx context.Context,
-	identity, messageID string,
+	identity, messageID, action string,
 ) error {
 	return c.settle(ctx, identity,
 		func(station registry.Station) registry.Station {
-			if actionOf(station, messageID) == setVariables {
+			if action == setVariables {
 				return station.AcceptKey(messageID, wholeStation)
 			}
 

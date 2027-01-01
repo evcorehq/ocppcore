@@ -436,7 +436,7 @@ func (c credentials201) Accept(
 	identity ocpp201j.ChargingStationIdentity,
 	messageId string,
 ) error {
-	return c.changes.accept(ctx, identity.Value(), messageId)
+	return c.changes.accept(ctx, identity.Value(), messageId, c.action)
 }
 
 // Discard implements credentials.Store.

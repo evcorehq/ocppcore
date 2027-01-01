@@ -79,6 +79,31 @@ func TestEngine_refusedSlotAfterConnect(t *testing.T) {
 	rig.connect(t, basic(slotPassword), nil)
 }
 
+// The same when an older version stored the change, without its Action.
+func TestEngine_refusedSlotWithoutAction(t *testing.T) {
+	t.Parallel()
+
+	rig := newRig(t, engine.OCPP21)
+	rig.receive(t, boot2)
+	ok(t, rig.send(t, fmt.Sprintf(setSlot, "first", slotPassword)))
+	rig.timeout(t)
+	ok(t, rig.send(t, setBoth))
+	ok(t, rig.stations.Update(t.Context(), station,
+		func(stored registry.Station) registry.Station {
+			for index := range stored.KeyChanges {
+				stored.KeyChanges[index].Action = ""
+			}
+
+			return stored
+		},
+	))
+
+	rig.connect(t, basic("WHOLE-STATION-PASS"), nil)
+	rig.receive(t, fmt.Sprintf(bothSet, "NotSupportedAttributeType"))
+
+	rig.connect(t, basic(slotPassword), nil)
+}
+
 // Passwords that the station accepted do not use up the limit of the ones that
 // wait for its answer.
 func TestEngine_acceptedSlotPasswordsEndOlder(t *testing.T) {

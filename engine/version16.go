@@ -314,7 +314,9 @@ func (c credentials16) Accept(
 	identity chargepoint.Identity,
 	messageId string,
 ) error {
-	return c.changes.accept(ctx, string(identity), messageId)
+	return c.changes.accept(
+		ctx, string(identity), messageId, unknownAction,
+	)
 }
 
 // Discard implements credentials.Store.
