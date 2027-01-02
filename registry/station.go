@@ -21,8 +21,6 @@ const (
 	first = 0
 	// next is the distance to the change after another one.
 	next = 1
-	// noChange is the index when there is no change.
-	noChange = -1
 )
 
 // Station is one station that may connect. Its methods return the station
@@ -427,7 +425,8 @@ func (s Station) DiscardProfile(messageID, slot string) Station {
 // applyKey makes the password of the change at index the only one of its slot.
 // The changes before it are over: the station handles the CALLs in order. The
 // later ones stay open. A password of the whole station also ends the one of
-// the network profile that the station used then (B09.FR.27).
+// the network profile that the station used then (B09.FR.27). But it does not
+// end a password that the station stored in that network profile after it.
 func (s Station) applyKey(index int) Station {
 	applied := s.KeyChanges[index]
 	ended := func(slot string) bool {
@@ -438,10 +437,18 @@ func (s Station) applyKey(index int) Station {
 	s.NetworkKeys = without(s.NetworkKeys, func(key NetworkKey) bool {
 		return ended(key.Slot)
 	})
+	older := without(s.KeyChanges[:index], func(change KeyChange) bool {
+		return ended(change.Slot)
+	})
+
+	for place := range older {
+		if older[place].ActiveSlot == applied.Slot {
+			older[place].ActiveSlot = ""
+		}
+	}
+
 	s.KeyChanges = slices.Concat(
-		without(s.KeyChanges[:index], func(change KeyChange) bool {
-			return ended(change.Slot)
-		}),
+		older,
 		s.KeyChanges[index+next:],
 	)
 
@@ -541,31 +548,41 @@ func (s Station) checkPassword(request Request) (Station, bool) {
 // change, which it applies. When changes of two slots have the same password,
 // nobody can tell which one the station got: both stay open, with the old
 // passwords, and the station has no active slot.
+//
+// The CSMS can also send one password for a slot twice, and the station can
+// have got only the first one. Both end then. But when the station used another
+// network profile for each, nobody can tell whose password it cleared
+// (B09.FR.27), so none of them ends.
 func (s Station) useChange(
 	matches func(ocppsecurity.KeyHash) bool,
 ) (Station, bool) {
-	found := noChange
-
-	for index, change := range slices.Backward(s.KeyChanges) {
-		switch {
-		case !matches(change.Key):
-		case found == noChange:
-			found = index
-		case change.Slot != s.KeyChanges[found].Slot:
-			s.ActiveSlot = ""
-
-			return s, true
-		default:
-		}
-	}
-
-	if found == noChange {
+	found := without(s.KeyChanges, func(change KeyChange) bool {
+		return !matches(change.Key)
+	})
+	if len(found) == first {
 		return s, false
 	}
 
-	slot := s.KeyChanges[found].Slot
+	last := found[len(found)-next]
 
-	return s.applyKey(found).use(slot, matches), true
+	if slices.ContainsFunc(found, func(change KeyChange) bool {
+		return change.Slot != last.Slot
+	}) {
+		s.ActiveSlot = ""
+
+		return s, true
+	}
+
+	index := slices.Index(s.KeyChanges, last)
+
+	if slices.ContainsFunc(found, func(change KeyChange) bool {
+		return change.ActiveSlot != last.ActiveSlot
+	}) {
+		s.KeyChanges = slices.Clone(s.KeyChanges)
+		s.KeyChanges[index].ActiveSlot = ""
+	}
+
+	return s.applyKey(index).use(last.Slot, matches), true
 }
 
 // use returns the station after it connected with the password of slot. When

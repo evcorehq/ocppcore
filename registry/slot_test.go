@@ -15,6 +15,7 @@ const (
 	secondSlot = "2"
 	oneChange  = 1
 	nextText   = "34343434343434343434343434343434"
+	lastText   = "35353535353535353535353535353535"
 )
 
 // twoSlots returns a station with a password of its own and one for each of
@@ -479,4 +480,56 @@ func TestStation_AcceptKey_ofOneSlot(t *testing.T) {
 	if !station.AcceptKey(lastChange, secondSlot).Equal(station) {
 		t.Error("a slot that the CALL did not change has an effect")
 	}
+}
+
+// The password of a slot is newer than the one of the whole station, which the
+// station also took but did not answer. It cleared the older password of that
+// slot (OCPP 2.1, B09.FR.27), and then stored the newer one (B09.FR.18). So the
+// newer one stays right after the station connects with each of them. Both can
+// be in one CALL.
+func TestStation_NewerPasswordOfActiveSlot(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange, fourthChange = "change-3", "change-4"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+	next, newer := newPassword(t, nextText), newPassword(t, lastText)
+
+	for _, change := range []string{thirdChange, fourthChange} {
+		station := twoSlots(t, own, one, two).
+			ProposeKey(call(thirdChange), "", next.hash).
+			ProposeKey(call(change), secondSlot, newer.hash)
+
+		station = admit(t, station, plain(newer.header))
+		station = admit(t, station, plain(next.header))
+
+		admit(t, station, plain(newer.header))
+		refuse(t, station, plain(two.header))
+		refuse(t, station, plain(own.header))
+	}
+}
+
+// The CSMS sends one password for the whole station twice, because the first
+// answer got lost. The station got only the first CALL, and used another
+// network profile then. So it did not clear the password of the network profile
+// that it used at the second CALL (OCPP 2.1, B09.FR.27), and can go back to it
+// (B09.FR.18).
+func TestStation_PasswordSentTwiceFromTwoSlots(t *testing.T) {
+	t.Parallel()
+
+	const thirdChange, fourthChange = "change-3", "change-4"
+
+	own, one := newPassword(t, oldText), newPassword(t, newText)
+	two := newPassword(t, otherText)
+	next := newPassword(t, nextText)
+
+	station := admit(t, twoSlots(t, own, one, two), plain(own.header)).
+		ProposeKey(call(thirdChange), "", next.hash)
+	station = admit(t, station, plain(two.header)).
+		ProposeKey(call(fourthChange), "", next.hash)
+	station = admit(t, station, plain(next.header))
+
+	admit(t, station, plain(two.header))
+	refuse(t, station, plain(own.header))
 }
