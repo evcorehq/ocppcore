@@ -96,6 +96,11 @@ with the section names of Conventional Changelog. The project follows
 - The error for a CALL that breaks several rules names them on one line. Before,
   ocpp showed only the first one to the CSMS.
   ([#53](https://github.com/evcorehq/ocppcore/pull/53))
+- `registry.Station.Admit` keeps a password of a network profile that the station
+  stored after the one for itself (OCPP 2.1, B09.FR.18 and B09.FR.27). Before,
+  a lost answer could end it, and the station was locked out
+  ([#55](https://github.com/evcorehq/ocppcore/issues/55)).
+  ([#56](https://github.com/evcorehq/ocppcore/pull/56))
 
 ### Documentation
 
